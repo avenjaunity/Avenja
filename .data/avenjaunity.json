@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "counters": {
+    "memberSeq": 100000,
+    "paymentSeq": 0,
+    "txnSeq": 0,
+    "ticketSeq": 0
+  },
+  "packages": [
+    {
+      "id": "pkg_starter",
+      "order": 1,
+      "name": "Starter",
+      "amount": 1,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Entry membership position with 8% monthly ROI tracking."
+    },
+    {
+      "id": "pkg_basic",
+      "order": 2,
+      "name": "Basic",
+      "amount": 5,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Foundational tier suited for early network activation."
+    },
+    {
+      "id": "pkg_bronze",
+      "order": 3,
+      "name": "Bronze",
+      "amount": 10,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Accessible multi-ID participation package."
+    },
+    {
+      "id": "pkg_silver",
+      "order": 4,
+      "name": "Silver",
+      "amount": 50,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Steady monthly accrual tier for growing teams."
+    },
+    {
+      "id": "pkg_gold",
+      "order": 5,
+      "name": "Gold",
+      "amount": 100,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Core benchmark package generating $8 monthly ROI."
+    },
+    {
+      "id": "pkg_platinum",
+      "order": 6,
+      "name": "Platinum",
+      "amount": 500,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "High-conviction package unlocking rapid qualification."
+    },
+    {
+      "id": "pkg_diamond",
+      "order": 7,
+      "name": "Diamond",
+      "amount": 1000,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Executive allocation with $80 monthly ROI."
+    },
+    {
+      "id": "pkg_royal_diamond",
+      "order": 8,
+      "name": "Royal Diamond",
+      "amount": 2000,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Senior institutional tier generating $160 monthly ROI."
+    },
+    {
+      "id": "pkg_elite",
+      "order": 9,
+      "name": "Elite",
+      "amount": 5000,
+      "monthlyRoiRate": 0.08,
+      "active": true,
+      "description": "Premier allocation tier generating $400 monthly ROI."
+    }
+  ],
+  "users": [],
+  "userIds": [],
+  "referrals": [],
+  "genealogy": [],
+  "payments": [],
+  "roiLedger": [],
+  "commissionLedger": [],
+  "directIncome": [],
+  "levelIncome": [],
+  "levelQualifications": [],
+  "rankAchievements": [],
+  "tokens": [],
+  "wallets": [],
+  "walletTransactions": [],
+  "notifications": [],
+  "admins": [],
+  "supportTickets": [],
+  "contactInquiries": [],
+  "settings": {
+    "id": "global",
+    "siteName": "AVENJAUNITY",
+    "tagline": "Structured multi-level membership with transparent monthly ROI accounting, 10-level commissions, and verified BEP20 settlement.",
+    "supportEmail": "avenjaunity@gmail.com",
+    "contactPhone": "+1 (000) 000-0000",
+    "companyAddress": "Global Member Operations Center",
+    "monthlyRoiRate": 0.08,
+    "investorCapMultiplier": 2,
+    "participantCapMultiplier": 3,
+    "allowMultipleIds": true,
+    "maxIdsPerUser": 0,
+    "directReferralRates": [
+      5,
+      4,
+      3,
+      2,
+      1,
+      0.5,
+      0.4,
+      0.3,
+      0.2,
+      0.1
+    ],
+    "roiLevelRates": [
+      5,
+      4,
+      3,
+      2,
+      1,
+      0.5,
+      0.4,
+      0.3,
+      0.2,
+      0.1
+    ],
+    "flashTreatmentLabel": "Company Flash Reserve (Unfilled Upline Levels)",
+    "levelUnlockTiers": [
+      {
+        "label": "Initial Active ID",
+        "incrementalRequired": 0,
+        "cumulativeRequired": 0,
+        "levels": [
+          1
+        ]
+      },
+      {
+        "label": "Tier 1 Qualification ($500)",
+        "incrementalRequired": 500,
+        "cumulativeRequired": 500,
+        "levels": [
+          2,
+          3
+        ]
+      },
+      {
+        "label": "Tier 2 Qualification (+$1,000)",
+        "incrementalRequired": 1000,
+        "cumulativeRequired": 1500,
+        "levels": [
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "label": "Tier 3 Qualification (+$2,000)",
+        "incrementalRequired": 2000,
+        "cumulativeRequired": 3500,
+        "levels": [
+          7,
+          8,
+          9,
+          10
+        ]
+      }
+    ],
+    "ranks": [
+      {
+        "rank": "SILVER",
+        "teamBusinessRequired": 25000,
+        "tokenReward": 100
+      },
+      {
+        "rank": "GOLD",
+        "teamBusinessRequired": 50000,
+        "tokenReward": 200
+      },
+      {
+        "rank": "PLATINUM",
+        "teamBusinessRequired": 100000,
+        "tokenReward": 400
+      },
+      {
+        "rank": "DIAMOND",
+        "teamBusinessRequired": 200000,
+        "tokenReward": 800
+      },
+      {
+        "rank": "ROYAL DIAMOND",
+        "teamBusinessRequired": 500000,
+        "tokenReward": 2000
+      }
+    ],
+    "bep20WalletAddress": "",
+    "bep20AssetLabel": "USDT (BEP20 / BNB Smart Chain)",
+    "bep20QrDataUrl": null,
+    "paymentInstructions": "Send the exact package amount in USDT on the BNB Smart Chain (BEP20) network only. Paste the confirmed transaction hash and upload a clear payment screenshot before submitting for verification.",
+    "paymentConfirmationRules": "Every payment is manually verified on-chain by an administrator. Duplicate transaction hashes are automatically rejected. Package activation, referral commission, and qualification updates occur immediately upon approval.",
+    "updatedAt": "2026-12-29T08:50:00.363Z"
+  },
+  "auditLogs": []
+}

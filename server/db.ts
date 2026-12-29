@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { DatabaseState, PackageEntity, SettingsEntity } from './types.ts';
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DB_FILE = path.join(DATA_DIR, 'avenjaunity.json');
+const DB_TMP_FILE = path.join(DATA_DIR, 'avenjaunity.json.tmp');
+
+// Exactly nine required AVENJAUNITY membership packages — zero modifications.
+export function createDefaultPackages(): PackageEntity[] {
+  return [
+    { id: 'pkg_starter', order: 1, name: 'Starter', amount: 1, monthlyRoiRate: 0.08, active: true, description: 'Entry membership position with 8% monthly ROI tracking.' },
+    { id: 'pkg_basic', order: 2, name: 'Basic', amount: 5, monthlyRoiRate: 0.08, active: true, description: 'Foundational tier suited for early network activation.' },
+    { id: 'pkg_bronze', order: 3, name: 'Bronze', amount: 10, monthlyRoiRate: 0.08, active: true, description: 'Accessible multi-ID participation package.' },
+    { id: 'pkg_silver', order: 4, name: 'Silver', amount: 50, monthlyRoiRate: 0.08, active: true, description: 'Steady monthly accrual tier for growing teams.' },
+    { id: 'pkg_gold', order: 5, name: 'Gold', amount: 100, monthlyRoiRate: 0.08, active: true, description: 'Core benchmark package generating $8 monthly ROI.' },
+    { id: 'pkg_platinum', order: 6, name: 'Platinum', amount: 500, monthlyRoiRate: 0.08, active: true, description: 'High-conviction package unlocking rapid qualification.' },
+    { id: 'pkg_diamond', order: 7, name: 'Diamond', amount: 1000, monthlyRoiRate: 0.08, active: true, description: 'Executive allocation with $80 monthly ROI.' },
+    { id: 'pkg_royal_diamond', order: 8, name: 'Royal Diamond', amount: 2000, monthlyRoiRate: 0.08, active: true, description: 'Senior institutional tier generating $160 monthly ROI.' },
+    { id: 'pkg_elite', order: 9, name: 'Elite', amount: 5000, monthlyRoiRate: 0.08, active: true, description: 'Premier allocation tier generating $400 monthly ROI.' },
+  ];
+}
+
+export function createDefaultSettings(): SettingsEntity {
+  return {
+    id: 'global',
+    siteName: 'AVENJAUNITY',
+    tagline: 'Structured multi-level membership with transparent monthly ROI accounting, 10-level commissions, and verified BEP20 settlement.',
+    supportEmail: 'avenjaunity@gmail.com',
+    contactPhone: '+1 (000) 000-0000',
+    companyAddress: 'Global Member Operations Center',
+    monthlyRoiRate: 0.08, // Exact 8% monthly ROI
+    investorCapMultiplier: 2, // Exact 2X investor cap
+    participantCapMultiplier: 3, // Exact 3X referral/business-generating participant cap
+    allowMultipleIds: true,
+    maxIdsPerUser: 0, // 0 means unlimited IDs per user
+    directReferralRates: [5, 4, 3, 2, 1, 0.5, 0.4, 0.3, 0.2, 0.1],
+    roiLevelRates: [5, 4, 3, 2, 1, 0.5, 0.4, 0.3, 0.2, 0.1],
+    flashTreatmentLabel: 'Company Flash Reserve (Unfilled Upline Levels)',
+    levelUnlockTiers: [
+      { label: 'Initial Active ID', incrementalRequired: 0, cumulativeRequired: 0, levels: [1] },
+      { label: 'Tier 1 Qualification ($500)', incrementalRequired: 500, cumulativeRequired: 500, levels: [2, 3] },
+      { label: 'Tier 2 Qualification (+$1,000)', incrementalRequired: 1000, cumulativeRequired: 1500, levels: [4, 5, 6] },
+      { label: 'Tier 3 Qualification (+$2,000)', incrementalRequired: 2000, cumulativeRequired: 3500, levels: [7, 8, 9, 10] },
+    ],
+    ranks: [
+      { rank: 'SILVER', teamBusinessRequired: 25000, tokenReward: 100 },
+      { rank: 'GOLD', teamBusinessRequired: 50000, tokenReward: 200 },
+      { rank: 'PLATINUM', teamBusinessRequired: 100000, tokenReward: 400 },
+      { rank: 'DIAMOND', teamBusinessRequired: 200000, tokenReward: 800 },
+      { rank: 'ROYAL DIAMOND', teamBusinessRequired: 500000, tokenReward: 2000 },
+    ],
+    bep20WalletAddress: (process.env.BEP20_WALLET_ADDRESS || '').trim(),
+    bep20AssetLabel: 'USDT (BEP20 / BNB Smart Chain)',
+    bep20QrDataUrl: null,
+    paymentInstructions: 'Send the exact package amount in USDT on the BNB Smart Chain (BEP20) network only. Paste the confirmed transaction hash and upload a clear payment screenshot before submitting for verification.',
+    paymentConfirmationRules: 'Every payment is manually verified on-chain by an administrator. Duplicate transaction hashes are automatically rejected. Package activation, referral commission, and qualification updates occur immediately upon approval.',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function createEmptyDatabase(): DatabaseState {
+  return {
+    version: 1,
+    counters: {
+      memberSeq: 100000,
+      paymentSeq: 0,
+      txnSeq: 0,
+      ticketSeq: 0,
+    },
+    packages: createDefaultPackages(),
+    users: [],
+    userIds: [],
+    referrals: [],
+    genealogy: [],
+    payments: [],
+    roiLedger: [],
+    commissionLedger: [],
+    directIncome: [],
+    levelIncome: [],
+    levelQualifications: [],
+    rankAchievements: [],
+    tokens: [],
+    wallets: [],
+    walletTransactions: [],
+    notifications: [],
+    admins: [],
+    supportTickets: [],
+    contactInquiries: [],
+    settings: createDefaultSettings(),
+    auditLogs: [],
+  };
+}
+
+function ensureStorageDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function loadFromDisk(): DatabaseState {
+  ensureStorageDir();
+  if (!fs.existsSync(DB_FILE)) {
+    const fresh = createEmptyDatabase();
+    saveToDisk(fresh);
+    return fresh;
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<DatabaseState>;
+    const defaults = createEmptyDatabase();
+    return {
+      ...defaults,
+      ...parsed,
+      counters: { ...defaults.counters, ...(parsed.counters || {}) },
+      settings: { ...defaults.settings, ...(parsed.settings || {}) },
+      packages: Array.isArray(parsed.packages) && parsed.packages.length > 0 ? parsed.packages : defaults.packages,
+    };
+  } catch (err) {
+    console.error('[DB] Failed to parse database file, creating clean backup and reinitializing:', err);
+    const backup = path.join(DATA_DIR, `corrupt-${Date.now()}.json`);
+    if (fs.existsSync(DB_FILE)) {
+      fs.renameSync(DB_FILE, backup);
+    }
+    const fresh = createEmptyDatabase();
+    saveToDisk(fresh);
+    return fresh;
+  }
+}
+
+function saveToDisk(state: DatabaseState) {
+  ensureStorageDir();
+  const payload = JSON.stringify(state, null, 2);
+  fs.writeFileSync(DB_TMP_FILE, payload, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(DB_TMP_FILE, DB_FILE);
+}
+
+let memoryState: DatabaseState = loadFromDisk();
+let writeChain: Promise<unknown> = Promise.resolve();
+
+export function readDb(): DatabaseState {
+  return memoryState;
+}
+
+/**
+ * Serialized, atomic transaction runner.
+ * Clones state before mutation so thrown errors roll back cleanly with zero partial ledger writes.
+ */
+export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    const snapshot = structuredClone(memoryState);
+    try {
+      const result = await fn(snapshot);
+      saveToDisk(snapshot);
+      memoryState = snapshot;
+      return result;
+    } catch (err) {
+      throw err;
+    }
+  };
+  const next = writeChain.then(run, run);
+  writeChain = next.catch(() => {});
+  return next;
+}
+
+export function isMongoConfigured(): boolean {
+  return Boolean(process.env.MONGODB_URI && process.env.MONGODB_URI.trim().length > 0);
+}

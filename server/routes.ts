@@ -1,0 +1,1642 @@
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { readDb, withTransaction, isMongoConfigured } from './db.ts';
+import {
+  generateId,
+  hashPassword,
+  isValidEmail,
+  isValidImageDataUrl,
+  isValidPhone,
+  isValidTxHash,
+  roundMoney,
+  safeCsvCell,
+  sanitizeString,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+  type SessionPayload,
+} from './security.ts';
+import {
+  approvePaymentAndActivate,
+  buildGenealogyTree,
+  computeLevelUnlockStatus,
+  ensureWallet,
+  getDescendants,
+  getHighestRank,
+  getUplineChain,
+  getUserTotalTeamBusiness,
+  nextMemberCode,
+  nextPaymentReference,
+  nextTicketCode,
+  nextTransactionId,
+  pushAudit,
+  pushNotification,
+  runMonthlyRoiBatch,
+} from './mlmEngine.ts';
+import { MONGO_COLLECTIONS } from './mongoModels.ts';
+import type { DatabaseState, UserIdEntity } from './types.ts';
+
+declare global {
+  namespace Express {
+    interface Request {
+      session?: SessionPayload;
+    }
+  }
+}
+
+function stripUser(user: DatabaseState['users'][number]) {
+  const { passwordHash: _ph, passwordSalt: _ps, ...safe } = user;
+  return safe;
+}
+
+function stripAdmin(admin: DatabaseState['admins'][number]) {
+  const { passwordHash: _ph, passwordSalt: _ps, ...safe } = admin;
+  return safe;
+}
+
+function extractBearer(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  return auth.slice(7).trim();
+}
+
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const payload = verifySessionToken(extractBearer(req));
+  if (!payload) {
+    res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return;
+  }
+  req.session = payload;
+  next();
+}
+
+function requireMember(req: Request, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    if (req.session?.role !== 'member') {
+      res.status(403).json({ error: 'Member account access required.' });
+      return;
+    }
+    next();
+  });
+}
+
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    const r = req.session?.role;
+    if (r !== 'super_admin' && r !== 'finance_admin' && r !== 'support_admin') {
+      res.status(403).json({ error: 'Administrator privileges required.' });
+      return;
+    }
+    next();
+  });
+}
+
+function isEnvAdminConfigured(): boolean {
+  return Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.trim().length >= 8);
+}
+
+function publicSettings(db: DatabaseState) {
+  const s = db.settings;
+  return {
+    siteName: s.siteName,
+    tagline: s.tagline,
+    supportEmail: s.supportEmail,
+    contactPhone: s.contactPhone,
+    companyAddress: s.companyAddress,
+    monthlyRoiRate: s.monthlyRoiRate,
+    investorCapMultiplier: s.investorCapMultiplier,
+    participantCapMultiplier: s.participantCapMultiplier,
+    allowMultipleIds: s.allowMultipleIds,
+    maxIdsPerUser: s.maxIdsPerUser,
+    directReferralRates: s.directReferralRates,
+    roiLevelRates: s.roiLevelRates,
+    levelUnlockTiers: s.levelUnlockTiers,
+    ranks: s.ranks,
+    bep20WalletAddress: s.bep20WalletAddress,
+    bep20AssetLabel: s.bep20AssetLabel,
+    bep20QrDataUrl: s.bep20QrDataUrl,
+    paymentInstructions: s.paymentInstructions,
+    paymentConfirmationRules: s.paymentConfirmationRules,
+    flashTreatmentLabel: s.flashTreatmentLabel,
+  };
+}
+
+export function createApiRouter() {
+  const router = express.Router();
+
+  // ================= PUBLIC ROUTES =================
+  router.get('/public/bootstrap', (_req, res) => {
+    const db = readDb();
+    res.json({
+      packages: [...db.packages].sort((a, b) => a.order - b.order),
+      settings: publicSettings(db),
+      platformMetrics: {
+        totalMembers: db.users.length,
+        activeIds: db.userIds.filter((i) => i.activationStatus === 'active').length,
+        totalRanks: db.settings.ranks.length,
+        totalPackages: db.packages.filter((p) => p.active).length,
+      },
+      adminSetupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
+      storageMode: isMongoConfigured() ? 'mongodb_configured' : 'transactional_local_ledger',
+    });
+  });
+
+  router.post('/public/contact', async (req, res) => {
+    try {
+      const fullName = sanitizeString(req.body?.fullName, 120);
+      const email = sanitizeString(req.body?.email, 160).toLowerCase();
+      const subject = sanitizeString(req.body?.subject, 160);
+      const message = sanitizeString(req.body?.message, 2000);
+
+      if (!fullName || !isValidEmail(email) || !subject || message.length < 10) {
+        res.status(400).json({ error: 'Please complete all contact fields with a valid email and message.' });
+        return;
+      }
+
+      await withTransaction((draft) => {
+        draft.contactInquiries.unshift({
+          id: generateId('inq'),
+          fullName,
+          email,
+          subject,
+          message,
+          createdAt: new Date().toISOString(),
+        });
+        pushNotification(
+          draft,
+          'ADMIN',
+          'new_id_purchase',
+          `New Contact Inquiry: ${subject}`,
+          `From ${fullName} (${email})`,
+          null
+        );
+      });
+
+      res.json({ ok: true, message: 'Inquiry submitted. Our support team will respond shortly.' });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to submit inquiry.' });
+    }
+  });
+
+  // Lookup sponsor name safely for registration form UX
+  router.get('/public/sponsor/:code', (req, res) => {
+    const code = sanitizeString(req.params.code, 40).toUpperCase();
+    if (!code) {
+      res.status(400).json({ error: 'Sponsor code required.' });
+      return;
+    }
+    const db = readDb();
+    const byIdCode = db.userIds.find((u) => u.idCode.toUpperCase() === code);
+    if (byIdCode) {
+      res.json({
+        found: true,
+        sponsorMemberCode: byIdCode.memberCode,
+        sponsorIdCode: byIdCode.idCode,
+        sponsorName: byIdCode.memberName,
+      });
+      return;
+    }
+    const byMember = db.users.find((u) => u.memberCode.toUpperCase() === code || u.referralNumber.toUpperCase() === code);
+    if (byMember) {
+      const firstId = db.userIds.find((i) => i.userId === byMember.id);
+      res.json({
+        found: true,
+        sponsorMemberCode: byMember.memberCode,
+        sponsorIdCode: firstId?.idCode || `${byMember.memberCode}-01`,
+        sponsorName: byMember.fullName,
+      });
+      return;
+    }
+    res.json({ found: false });
+  });
+
+  // ================= AUTHENTICATION =================
+  router.post('/auth/register', async (req, res) => {
+    try {
+      const fullName = sanitizeString(req.body?.fullName, 120);
+      const mobile = sanitizeString(req.body?.mobile, 30);
+      const email = sanitizeString(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const confirmPassword = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+      const referralInput = sanitizeString(req.body?.referralNumber, 40).toUpperCase();
+      const initialPackageId = sanitizeString(req.body?.packageId, 60) || 'pkg_gold';
+
+      if (!fullName || fullName.length < 2) {
+        res.status(400).json({ error: 'Full name is required.' });
+        return;
+      }
+      if (!isValidPhone(mobile)) {
+        res.status(400).json({ error: 'Enter a valid mobile number.' });
+        return;
+      }
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Password must be at least 8 characters.' });
+        return;
+      }
+      if (confirmPassword !== password) {
+        res.status(400).json({ error: 'Passwords do not match.' });
+        return;
+      }
+
+      const result = await withTransaction((draft) => {
+        if (draft.users.some((u) => u.email.toLowerCase() === email)) {
+          throw new Error('An account with this email address already exists.');
+        }
+
+        const pkg = draft.packages.find((p) => p.id === initialPackageId && p.active) || draft.packages[0];
+        if (!pkg) {
+          throw new Error('No active membership package available.');
+        }
+
+        let sponsorUserId: string | null = null;
+        let sponsorMemberCode: string | null = null;
+        let sponsorIdCode: string | null = null;
+
+        if (referralInput) {
+          const matchedNode = draft.userIds.find((i) => i.idCode.toUpperCase() === referralInput);
+          if (matchedNode) {
+            sponsorUserId = matchedNode.userId;
+            sponsorMemberCode = matchedNode.memberCode;
+            sponsorIdCode = matchedNode.idCode;
+          } else {
+            const matchedUser = draft.users.find(
+              (u) => u.referralNumber.toUpperCase() === referralInput || u.memberCode.toUpperCase() === referralInput
+            );
+            if (!matchedUser) {
+              throw new Error(`Referral number "${referralInput}" was not found.`);
+            }
+            const firstNode = draft.userIds.find((i) => i.userId === matchedUser.id);
+            sponsorUserId = matchedUser.id;
+            sponsorMemberCode = matchedUser.memberCode;
+            sponsorIdCode = firstNode ? firstNode.idCode : null;
+          }
+        } else if (draft.users.length > 0) {
+          // Optional: if not the very first company/root account and no sponsor provided, leave unassigned at root
+          // (or user explicitly registers under company root). Missing uplines trigger Flash transparently!
+        }
+
+        const memberCode = nextMemberCode(draft);
+        const userId = generateId('usr');
+        const { hash, salt } = hashPassword(password);
+        const now = new Date().toISOString();
+
+        const user = {
+          id: userId,
+          memberCode,
+          referralNumber: memberCode,
+          fullName,
+          mobile,
+          email,
+          passwordHash: hash,
+          passwordSalt: salt,
+          sponsorUserId,
+          sponsorMemberCode,
+          sponsorIdCode,
+          role: 'member' as const,
+          status: 'inactive' as const,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.users.push(user);
+
+        // Create primary UserID (-01) awaiting BEP20 payment verification
+        const idCode = `${memberCode}-01`;
+        const parentNode = sponsorIdCode ? draft.userIds.find((i) => i.idCode === sponsorIdCode) : null;
+        const siblingsCount = parentNode
+          ? draft.userIds.filter((i) => i.parentIdCode === parentNode.idCode).length
+          : draft.userIds.filter((i) => i.parentIdCode === null).length;
+
+        const userIdRecord: UserIdEntity = {
+          id: generateId('uid'),
+          idCode,
+          sequence: 1,
+          userId,
+          memberCode,
+          memberName: fullName,
+          packageId: pkg.id,
+          packageName: pkg.name,
+          investmentAmount: pkg.amount,
+          parentIdCode: parentNode ? parentNode.idCode : null,
+          parentUserId: parentNode ? parentNode.userId : null,
+          sponsorIdCode: parentNode ? parentNode.idCode : null,
+          sponsorUserId: parentNode ? parentNode.userId : null,
+          positionIndex: siblingsCount + 1,
+          activationStatus: 'pending_payment',
+          activatedAt: null,
+          cycleNumber: 1,
+          investorCapMultiplier: draft.settings.investorCapMultiplier,
+          participantCapMultiplier: draft.settings.participantCapMultiplier,
+          investorCapAmount: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          participantCapAmount: roundMoney(pkg.amount * draft.settings.participantCapMultiplier),
+          isBusinessParticipant: false,
+          activeCapAmount: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          totalRoiPaid: 0,
+          totalCommissionPaidTowardsCap: 0,
+          totalPaidTowardsCap: 0,
+          remainingCap: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          capReached: false,
+          directBusinessVolume: 0,
+          teamBusinessVolume: 0,
+          qualifyingNewBusiness: 0,
+          unlockedLevels: [],
+          lastRoiPeriod: null,
+          upgradeHistory: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.userIds.push(userIdRecord);
+
+        // Genealogy record
+        const parentGeo = parentNode
+          ? draft.genealogy.find((g) => g.nodeIdCode === parentNode.idCode)
+          : null;
+        draft.genealogy.push({
+          id: generateId('geo'),
+          nodeIdCode: idCode,
+          userId,
+          parentIdCode: parentNode ? parentNode.idCode : null,
+          sponsorIdCode: parentNode ? parentNode.idCode : null,
+          depth: parentGeo ? parentGeo.depth + 1 : 0,
+          path: parentGeo ? [...parentGeo.path, parentNode!.idCode] : [],
+          createdAt: now,
+        });
+
+        // Referral record
+        if (parentNode && sponsorUserId && sponsorMemberCode) {
+          draft.referrals.unshift({
+            id: generateId('ref'),
+            sponsorUserId,
+            sponsorMemberCode,
+            sponsorIdCode: parentNode.idCode,
+            referredUserId: userId,
+            referredMemberCode: memberCode,
+            referredIdCode: idCode,
+            createdAt: now,
+          });
+          pushNotification(
+            draft,
+            sponsorUserId,
+            'new_referral',
+            `New Referral Joined: ${memberCode}`,
+            `${fullName} registered under ${parentNode.idCode}.`,
+            idCode
+          );
+        }
+
+        ensureWallet(draft, userId, memberCode);
+
+        pushNotification(
+          draft,
+          userId,
+          'registration',
+          `Welcome to ${draft.settings.siteName}`,
+          `Your member ID is ${memberCode} and primary position is ${idCode}. Submit your BEP20 payment to activate.`,
+          idCode
+        );
+
+        pushAudit(
+          draft,
+          'member',
+          userId,
+          memberCode,
+          'MEMBER_REGISTER',
+          'User',
+          memberCode,
+          `Registered ${email} with primary ID ${idCode} (sponsor: ${sponsorIdCode || 'ROOT'}).`
+        );
+
+        const token = signSessionToken({
+          sub: userId,
+          role: 'member',
+          email,
+          name: fullName,
+          memberCode,
+        });
+
+        return { token, user: stripUser(user), primaryId: userIdRecord };
+      });
+
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
+    }
+  });
+
+  router.post('/auth/login', (req, res) => {
+    const email = sanitizeString(req.body?.email, 160).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+
+    const db = readDb();
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    if (user.status === 'suspended') {
+      res.status(403).json({ error: 'This account has been suspended. Contact support.' });
+      return;
+    }
+
+    const token = signSessionToken({
+      sub: user.id,
+      role: 'member',
+      email: user.email,
+      name: user.fullName,
+      memberCode: user.memberCode,
+    });
+
+    res.json({ token, user: stripUser(user) });
+  });
+
+  router.get('/auth/me', requireAuth, (req, res) => {
+    const db = readDb();
+    if (req.session!.role === 'member') {
+      const user = db.users.find((u) => u.id === req.session!.sub);
+      if (!user) {
+        res.status(401).json({ error: 'Session user not found.' });
+        return;
+      }
+      res.json({ role: 'member', user: stripUser(user) });
+      return;
+    }
+    if (req.session!.sub === 'env_super_admin') {
+      res.json({
+        role: 'super_admin',
+        admin: {
+          id: 'env_super_admin',
+          email: req.session!.email,
+          fullName: 'Super Administrator',
+          role: 'super_admin',
+          active: true,
+        },
+      });
+      return;
+    }
+    const admin = db.admins.find((a) => a.id === req.session!.sub);
+    if (!admin) {
+      res.status(401).json({ error: 'Admin session not found.' });
+      return;
+    }
+    res.json({ role: admin.role, admin: stripAdmin(admin) });
+  });
+
+  // ================= ADMIN SETUP & LOGIN =================
+  router.get('/admin/status', (_req, res) => {
+    const db = readDb();
+    res.json({
+      hasAdmin: db.admins.length > 0,
+      envAdminConfigured: isEnvAdminConfigured(),
+      setupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
+    });
+  });
+
+  // First-run one-time Super Admin claim (locks permanently once claimed or when ADMIN_PASSWORD env var is set)
+  router.post('/admin/setup', async (req, res) => {
+    try {
+      if (isEnvAdminConfigured()) {
+        res.status(403).json({ error: 'Admin credentials are managed via environment variables.' });
+        return;
+      }
+      const fullName = sanitizeString(req.body?.fullName, 120) || 'Super Administrator';
+      const email = sanitizeString(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const confirmPassword = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Provide a valid administrator email address.' });
+        return;
+      }
+      if (password.length < 10) {
+        res.status(400).json({ error: 'Administrator password must be at least 10 characters.' });
+        return;
+      }
+      if (password !== confirmPassword) {
+        res.status(400).json({ error: 'Passwords do not match.' });
+        return;
+      }
+
+      const result = await withTransaction((draft) => {
+        if (draft.admins.length > 0) {
+          throw new Error('Super Admin account has already been initialized.');
+        }
+        const { hash, salt } = hashPassword(password);
+        const now = new Date().toISOString();
+        const admin = {
+          id: generateId('adm'),
+          email,
+          fullName,
+          role: 'super_admin' as const,
+          passwordHash: hash,
+          passwordSalt: salt,
+          active: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.admins.push(admin);
+        pushAudit(draft, 'super_admin', admin.id, admin.email, 'INITIAL_ADMIN_SETUP', 'Admin', admin.id, 'First-run Super Admin claimed.');
+        const token = signSessionToken({
+          sub: admin.id,
+          role: 'super_admin',
+          email: admin.email,
+          name: admin.fullName,
+        });
+        return { token, admin: stripAdmin(admin) };
+      });
+
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Admin setup failed.' });
+    }
+  });
+
+  router.post('/admin/login', (req, res) => {
+    const email = sanitizeString(req.body?.email, 160).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+
+    // Configured process.env password takes precedence over any claimed fallback admin
+    if (isEnvAdminConfigured()) {
+      const envEmail = (process.env.ADMIN_EMAIL || 'admin@avenjaunity.com').trim().toLowerCase();
+      const envPassword = process.env.ADMIN_PASSWORD!.trim();
+      const emailMatch = email === envEmail;
+      const hashedEnv = hashPassword(envPassword);
+      if (emailMatch && verifyPassword(password, hashedEnv.hash, hashedEnv.salt)) {
+        const token = signSessionToken({
+          sub: 'env_super_admin',
+          role: 'super_admin',
+          email: envEmail,
+          name: 'Super Administrator',
+        });
+        res.json({
+          token,
+          admin: {
+            id: 'env_super_admin',
+            email: envEmail,
+            fullName: 'Super Administrator',
+            role: 'super_admin',
+            active: true,
+          },
+        });
+        return;
+      }
+    }
+
+    const db = readDb();
+    const admin = db.admins.find((a) => a.email.toLowerCase() === email && a.active);
+    if (!admin || !verifyPassword(password, admin.passwordHash, admin.passwordSalt)) {
+      res.status(401).json({ error: 'Invalid administrator credentials.' });
+      return;
+    }
+
+    const token = signSessionToken({
+      sub: admin.id,
+      role: admin.role,
+      email: admin.email,
+      name: admin.fullName,
+    });
+    res.json({ token, admin: stripAdmin(admin) });
+  });
+
+  // ================= MEMBER ROUTES =================
+  router.get('/member/dashboard', requireMember, (req, res) => {
+    const db = readDb();
+    const userId = req.session!.sub;
+    const user = db.users.find((u) => u.id === userId);
+    if (!user) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    const wallet = db.wallets.find((w) => w.userId === userId) || {
+      roiBalance: 0,
+      directIncomeBalance: 0,
+      levelIncomeBalance: 0,
+      tokenBalance: 0,
+      availableBalance: 0,
+      pendingBalance: 0,
+      totalCredited: 0,
+      totalDebited: 0,
+    };
+
+    const myIds = db.userIds.filter((i) => i.userId === userId).sort((a, b) => a.sequence - b.sequence);
+    const activeIds = myIds.filter((i) => i.activationStatus === 'active');
+    const totalInvestment = roundMoney(
+      myIds
+        .filter((i) => i.activationStatus === 'active' || i.activationStatus === 'capped')
+        .reduce((acc, i) => acc + i.investmentAmount, 0)
+    );
+    const monthlyRoi = roundMoney(
+      activeIds.reduce((acc, i) => acc + i.investmentAmount * db.settings.monthlyRoiRate, 0)
+    );
+
+    const directReferralsList = db.referrals.filter((r) => r.sponsorUserId === userId);
+    const teamSet = new Set<string>();
+    for (const idRec of myIds) {
+      for (const d of getDescendants(db, idRec.idCode)) {
+        if (d.userId !== userId) teamSet.add(d.idCode);
+      }
+    }
+
+    const totalRoiReceived = roundMoney(
+      db.roiLedger.filter((r) => r.userId === userId).reduce((s, r) => s + r.creditedRoi, 0)
+    );
+    const directReferralIncome = roundMoney(
+      db.directIncome.filter((d) => d.toUserId === userId).reduce((s, d) => s + d.amount, 0)
+    );
+    const levelIncomeTotal = roundMoney(
+      db.levelIncome.filter((l) => l.toUserId === userId).reduce((s, l) => s + l.amount, 0)
+    );
+    const totalEarnings = roundMoney(totalRoiReceived + directReferralIncome + levelIncomeTotal);
+    const teamBusiness = getUserTotalTeamBusiness(db, userId);
+    const highestRank = getHighestRank(db, userId);
+    const nextRank = [...db.settings.ranks]
+      .sort((a, b) => a.teamBusinessRequired - b.teamBusinessRequired)
+      .find((r) => teamBusiness < r.teamBusinessRequired) || null;
+
+    const myIdsEnriched = myIds.map((idRec) => ({
+      ...idRec,
+      expectedMonthlyRoi: roundMoney(idRec.investmentAmount * db.settings.monthlyRoiRate),
+      unlockStatus: computeLevelUnlockStatus(db, idRec),
+    }));
+
+    // Real monthly earnings series built strictly from actual DB records
+    const monthlyMap = new Map<string, { period: string; roi: number; direct: number; level: number }>();
+    for (const r of db.roiLedger.filter((x) => x.userId === userId)) {
+      const cur = monthlyMap.get(r.periodKey) || { period: r.periodKey, roi: 0, direct: 0, level: 0 };
+      cur.roi = roundMoney(cur.roi + r.creditedRoi);
+      monthlyMap.set(r.periodKey, cur);
+    }
+    for (const l of db.levelIncome.filter((x) => x.toUserId === userId)) {
+      const cur = monthlyMap.get(l.periodKey) || { period: l.periodKey, roi: 0, direct: 0, level: 0 };
+      cur.level = roundMoney(cur.level + l.amount);
+      monthlyMap.set(l.periodKey, cur);
+    }
+    for (const d of db.directIncome.filter((x) => x.toUserId === userId)) {
+      const p = d.createdAt.slice(0, 7);
+      const cur = monthlyMap.get(p) || { period: p, roi: 0, direct: 0, level: 0 };
+      cur.direct = roundMoney(cur.direct + d.amount);
+      monthlyMap.set(p, cur);
+    }
+
+    res.json({
+      user: stripUser(user),
+      kpis: {
+        totalInvestment,
+        totalIds: myIds.length,
+        activeIds: activeIds.length,
+        totalTeam: teamSet.size,
+        directReferrals: directReferralsList.length,
+        monthlyRoi,
+        totalRoiReceived,
+        directReferralIncome,
+        levelIncome: levelIncomeTotal,
+        totalEarnings,
+        availableWalletBalance: wallet.availableBalance,
+        pendingBalance: wallet.pendingBalance,
+        currentRank: highestRank ? highestRank.rank : 'Unranked',
+        totalTokens: wallet.tokenBalance,
+      },
+      teamBusiness,
+      nextRank,
+      wallet,
+      myIds: myIdsEnriched,
+      packages: [...db.packages].sort((a, b) => a.order - b.order),
+      settings: publicSettings(db),
+      directReferrals: directReferralsList,
+      teamMembers: Array.from(teamSet)
+        .map((code) => db.userIds.find((u) => u.idCode === code))
+        .filter((x): x is UserIdEntity => Boolean(x)),
+      directIncomeLedger: db.directIncome.filter((d) => d.toUserId === userId),
+      levelIncomeLedger: db.levelIncome.filter((l) => l.toUserId === userId),
+      roiLedger: db.roiLedger.filter((r) => r.userId === userId),
+      levelQualifications: db.levelQualifications.filter((q) => q.userId === userId),
+      rankAchievements: db.rankAchievements.filter((r) => r.userId === userId),
+      tokensLedger: db.tokens.filter((t) => t.userId === userId),
+      payments: db.payments.filter((p) => p.userId === userId),
+      walletTransactions: db.walletTransactions.filter((t) => t.userId === userId),
+      notifications: db.notifications.filter((n) => n.userId === userId).slice(0, 60),
+      supportTickets: db.supportTickets.filter((t) => t.userId === userId),
+      earningsChart: Array.from(monthlyMap.values()).sort((a, b) => a.period.localeCompare(b.period)),
+    });
+  });
+
+  router.put('/member/profile', requireMember, async (req, res) => {
+    try {
+      const fullName = sanitizeString(req.body?.fullName, 120);
+      const mobile = sanitizeString(req.body?.mobile, 30);
+      if (!fullName || fullName.length < 2) {
+        res.status(400).json({ error: 'Full name is required.' });
+        return;
+      }
+      if (!isValidPhone(mobile)) {
+        res.status(400).json({ error: 'Enter a valid mobile number.' });
+        return;
+      }
+
+      const updated = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user) throw new Error('User not found.');
+        user.fullName = fullName;
+        user.mobile = mobile;
+        user.updatedAt = new Date().toISOString();
+        for (const node of draft.userIds.filter((i) => i.userId === user.id)) {
+          node.memberName = fullName;
+          node.updatedAt = user.updatedAt;
+        }
+        return stripUser(user);
+      });
+      res.json({ user: updated });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Profile update failed.' });
+    }
+  });
+
+  // Create another ID under the member's own account
+  router.post('/member/ids', requireMember, async (req, res) => {
+    try {
+      const packageId = sanitizeString(req.body?.packageId, 60);
+      const parentIdCodeInput = sanitizeString(req.body?.parentIdCode, 40).toUpperCase();
+
+      const created = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user) throw new Error('User not found.');
+        if (!draft.settings.allowMultipleIds) {
+          throw new Error('Multiple ID purchases are currently disabled by administration.');
+        }
+        const ownedIds = draft.userIds.filter((i) => i.userId === user.id);
+        if (draft.settings.maxIdsPerUser > 0 && ownedIds.length >= draft.settings.maxIdsPerUser) {
+          throw new Error(`Maximum ID limit (${draft.settings.maxIdsPerUser}) reached for your account.`);
+        }
+        const pkg = draft.packages.find((p) => p.id === packageId && p.active);
+        if (!pkg) throw new Error('Selected package is invalid or inactive.');
+
+        // Default placement under member's own primary ID or specified valid parent in their downline
+        let parentNode: UserIdEntity | undefined;
+        if (parentIdCodeInput) {
+          parentNode = draft.userIds.find((i) => i.idCode.toUpperCase() === parentIdCodeInput);
+          if (!parentNode) {
+            throw new Error(`Parent ID "${parentIdCodeInput}" not found.`);
+          }
+        } else {
+          parentNode = ownedIds[0];
+        }
+
+        const seq = ownedIds.length + 1;
+        const idCode = `${user.memberCode}-${String(seq).padStart(2, '0')}`;
+        const now = new Date().toISOString();
+        const siblingsCount = parentNode
+          ? draft.userIds.filter((i) => i.parentIdCode === parentNode!.idCode).length
+          : 0;
+
+        const newIdRec: UserIdEntity = {
+          id: generateId('uid'),
+          idCode,
+          sequence: seq,
+          userId: user.id,
+          memberCode: user.memberCode,
+          memberName: user.fullName,
+          packageId: pkg.id,
+          packageName: pkg.name,
+          investmentAmount: pkg.amount,
+          parentIdCode: parentNode ? parentNode.idCode : null,
+          parentUserId: parentNode ? parentNode.userId : null,
+          sponsorIdCode: parentNode ? parentNode.idCode : null,
+          sponsorUserId: parentNode ? parentNode.userId : null,
+          positionIndex: siblingsCount + 1,
+          activationStatus: 'pending_payment',
+          activatedAt: null,
+          cycleNumber: 1,
+          investorCapMultiplier: draft.settings.investorCapMultiplier,
+          participantCapMultiplier: draft.settings.participantCapMultiplier,
+          investorCapAmount: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          participantCapAmount: roundMoney(pkg.amount * draft.settings.participantCapMultiplier),
+          isBusinessParticipant: false,
+          activeCapAmount: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          totalRoiPaid: 0,
+          totalCommissionPaidTowardsCap: 0,
+          totalPaidTowardsCap: 0,
+          remainingCap: roundMoney(pkg.amount * draft.settings.investorCapMultiplier),
+          capReached: false,
+          directBusinessVolume: 0,
+          teamBusinessVolume: 0,
+          qualifyingNewBusiness: 0,
+          unlockedLevels: [],
+          lastRoiPeriod: null,
+          upgradeHistory: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.userIds.push(newIdRec);
+
+        const parentGeo = parentNode
+          ? draft.genealogy.find((g) => g.nodeIdCode === parentNode!.idCode)
+          : null;
+        draft.genealogy.push({
+          id: generateId('geo'),
+          nodeIdCode: idCode,
+          userId: user.id,
+          parentIdCode: parentNode ? parentNode.idCode : null,
+          sponsorIdCode: parentNode ? parentNode.idCode : null,
+          depth: parentGeo ? parentGeo.depth + 1 : 0,
+          path: parentGeo ? [...parentGeo.path, parentNode!.idCode] : [],
+          createdAt: now,
+        });
+
+        pushNotification(
+          draft,
+          user.id,
+          'new_id_purchase',
+          `New ID Created: ${idCode}`,
+          `Created ${pkg.name} ($${pkg.amount}) position under ${parentNode?.idCode || 'root'}. Submit BEP20 payment to activate.`,
+          idCode
+        );
+
+        pushAudit(
+          draft,
+          'member',
+          user.id,
+          user.memberCode,
+          'CREATE_ADDITIONAL_ID',
+          'UserID',
+          idCode,
+          `Created ${idCode} (${pkg.name} $${pkg.amount}) under ${parentNode?.idCode || 'root'}.`
+        );
+
+        return newIdRec;
+      });
+
+      res.status(201).json({ userIdRecord: created });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create new ID.' });
+    }
+  });
+
+  // Submit BEP20 payment for new ID activation or upgrade (same or higher package amount)
+  router.post('/member/payments', requireMember, async (req, res) => {
+    try {
+      const userIdRecordId = sanitizeString(req.body?.userIdRecordId, 80);
+      const packageId = sanitizeString(req.body?.packageId, 60);
+      const purpose = req.body?.purpose === 'upgrade' ? 'upgrade' : 'new_id';
+      const txHash = sanitizeString(req.body?.txHash, 140);
+      const screenshotDataUrl = req.body?.screenshotDataUrl;
+
+      if (!isValidTxHash(txHash)) {
+        res.status(400).json({ error: 'Enter a valid BEP20 transaction hash (0x... 64 hex chars or valid hash).' });
+        return;
+      }
+      if (screenshotDataUrl !== null && screenshotDataUrl !== undefined && screenshotDataUrl !== '') {
+        if (!isValidImageDataUrl(screenshotDataUrl, 3 * 1024 * 1024)) {
+          res.status(400).json({ error: 'Payment screenshot must be a PNG, JPEG, or WebP image under 3 MB.' });
+          return;
+        }
+      }
+
+      const payment = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user) throw new Error('User not found.');
+        const node = draft.userIds.find((i) => i.id === userIdRecordId && i.userId === user.id);
+        if (!node) throw new Error('Membership ID not found under your account.');
+        const pkg = draft.packages.find((p) => p.id === packageId && p.active);
+        if (!pkg) throw new Error('Selected package is invalid.');
+
+        if (!draft.settings.bep20WalletAddress) {
+          throw new Error('BEP20 receiving wallet address has not been configured yet. Please contact the administrator.');
+        }
+
+        // Prevent duplicate transaction hashes strictly
+        const dupHash = draft.payments.some((p) => p.txHash.toLowerCase() === txHash.toLowerCase());
+        if (dupHash) {
+          throw new Error('This transaction hash has already been submitted. Duplicate hashes are rejected.');
+        }
+
+        // Prevent duplicate pending payment on same ID
+        const alreadyPending = draft.payments.some(
+          (p) => p.userIdRecordId === node.id && p.status === 'pending'
+        );
+        if (alreadyPending) {
+          throw new Error(`ID ${node.idCode} already has a pending payment awaiting admin verification.`);
+        }
+
+        if (purpose === 'upgrade') {
+          if (node.activationStatus !== 'active' && node.activationStatus !== 'capped') {
+            throw new Error('Only active or capped IDs can be upgraded.');
+          }
+          if (pkg.amount < node.investmentAmount) {
+            throw new Error('Upgrade package must be the same amount or higher than the current package.');
+          }
+        } else {
+          if (node.activationStatus !== 'pending_payment') {
+            throw new Error(`ID ${node.idCode} is already activated. Use Upgrade ID to start a new cycle.`);
+          }
+        }
+
+        const now = new Date().toISOString();
+        const paymentReference = nextPaymentReference(draft);
+        const rec = {
+          id: generateId('pay'),
+          paymentReference,
+          userId: user.id,
+          memberCode: user.memberCode,
+          memberName: user.fullName,
+          userIdRecordId: node.id,
+          idCode: node.idCode,
+          purpose: purpose as 'new_id' | 'upgrade',
+          packageId: pkg.id,
+          packageName: pkg.name,
+          amount: pkg.amount,
+          asset: draft.settings.bep20AssetLabel,
+          walletAddressUsed: draft.settings.bep20WalletAddress,
+          txHash,
+          screenshotDataUrl: screenshotDataUrl ? String(screenshotDataUrl) : null,
+          status: 'pending' as const,
+          rejectionReason: null,
+          reviewedByAdminId: null,
+          reviewedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.payments.unshift(rec);
+
+        const wallet = ensureWallet(draft, user.id, user.memberCode);
+        wallet.pendingBalance = roundMoney(wallet.pendingBalance + pkg.amount);
+        wallet.updatedAt = now;
+
+        draft.walletTransactions.unshift({
+          id: generateId('wtx'),
+          transactionId: nextTransactionId(draft),
+          userId: user.id,
+          memberCode: user.memberCode,
+          idCode: node.idCode,
+          walletSection: 'main',
+          incomeType: 'package_payment_pending',
+          direction: 'info',
+          amount: pkg.amount,
+          unit: 'USD',
+          referenceId: paymentReference,
+          status: 'pending',
+          description: `BEP20 payment submitted for ${node.idCode} (${pkg.name})`,
+          createdAt: now,
+        });
+
+        pushNotification(
+          draft,
+          user.id,
+          'payment_submitted',
+          `Payment Submitted: ${paymentReference}`,
+          `$${pkg.amount} ${pkg.name} payment for ${node.idCode} is pending admin verification.`,
+          paymentReference
+        );
+        pushNotification(
+          draft,
+          'ADMIN',
+          'payment_submitted',
+          `Pending Payment: ${paymentReference}`,
+          `${user.memberCode} submitted $${pkg.amount} (${pkg.name}) for ${node.idCode}.`,
+          paymentReference
+        );
+        pushAudit(
+          draft,
+          'member',
+          user.id,
+          user.memberCode,
+          'SUBMIT_BEP20_PAYMENT',
+          'Payment',
+          paymentReference,
+          `Submitted ${purpose} payment $${pkg.amount} for ${node.idCode}, hash ${txHash.slice(0, 14)}...`
+        );
+
+        return rec;
+      });
+
+      res.status(201).json({ payment });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Payment submission failed.' });
+    }
+  });
+
+  // Member genealogy tree scoped strictly to their owned IDs & downline (never exposes unrelated members)
+  router.get('/member/genealogy', requireMember, (req, res) => {
+    const db = readDb();
+    const userId = req.session!.sub;
+    const ownedIds = db.userIds.filter((i) => i.userId === userId).sort((a, b) => a.sequence - b.sequence);
+    if (ownedIds.length === 0) {
+      res.json({ tree: null, ownIds: [], upline: [] });
+      return;
+    }
+
+    const requestedRoot = sanitizeString(req.query.rootIdCode, 40).toUpperCase();
+    let rootNode = ownedIds[0];
+
+    if (requestedRoot) {
+      const target = db.userIds.find((i) => i.idCode.toUpperCase() === requestedRoot);
+      if (target) {
+        const isOwned = target.userId === userId;
+        const isInDownline = ownedIds.some((own) => getDescendants(db, own.idCode).some((d) => d.idCode === target.idCode));
+        if (isOwned || isInDownline) {
+          rootNode = target;
+        }
+      }
+    }
+
+    const tree = buildGenealogyTree(db, rootNode.idCode, 10);
+    const upline = getUplineChain(db, rootNode.idCode, 10).map((u) => ({
+      idCode: u.idCode,
+      memberCode: u.memberCode,
+      memberName: u.memberName,
+      packageName: u.packageName,
+      activationStatus: u.activationStatus,
+    }));
+
+    res.json({ tree, ownIds: ownedIds.map((o) => o.idCode), currentRoot: rootNode.idCode, upline });
+  });
+
+  router.post('/member/notifications/read-all', requireMember, async (req, res) => {
+    await withTransaction((draft) => {
+      for (const n of draft.notifications) {
+        if (n.userId === req.session!.sub) n.read = true;
+      }
+    });
+    res.json({ ok: true });
+  });
+
+  router.post('/member/support', requireMember, async (req, res) => {
+    try {
+      const subject = sanitizeString(req.body?.subject, 160);
+      const message = sanitizeString(req.body?.message, 2000);
+      if (!subject || message.length < 8) {
+        res.status(400).json({ error: 'Provide a subject and detailed message.' });
+        return;
+      }
+      const ticket = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user) throw new Error('User not found.');
+        const now = new Date().toISOString();
+        const t = {
+          id: generateId('tkt'),
+          ticketCode: nextTicketCode(draft),
+          userId: user.id,
+          memberCode: user.memberCode,
+          memberName: user.fullName,
+          subject,
+          message,
+          status: 'open' as const,
+          replies: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.supportTickets.unshift(t);
+        pushNotification(draft, 'ADMIN', 'new_id_purchase', `New Support Ticket: ${t.ticketCode}`, `${user.memberCode}: ${subject}`, t.ticketCode);
+        return t;
+      });
+      res.status(201).json({ ticket });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Ticket creation failed.' });
+    }
+  });
+
+  router.post('/member/support/:id/reply', requireMember, async (req, res) => {
+    try {
+      const body = sanitizeString(req.body?.body, 2000);
+      if (body.length < 2) {
+        res.status(400).json({ error: 'Reply cannot be empty.' });
+        return;
+      }
+      const ticket = await withTransaction((draft) => {
+        const t = draft.supportTickets.find((x) => x.id === req.params.id && x.userId === req.session!.sub);
+        if (!t) throw new Error('Support ticket not found.');
+        t.replies.push({
+          id: generateId('rep'),
+          senderRole: 'member',
+          senderName: req.session!.name,
+          body,
+          createdAt: new Date().toISOString(),
+        });
+        t.status = 'open';
+        t.updatedAt = new Date().toISOString();
+        return t;
+      });
+      res.json({ ticket });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Reply failed.' });
+    }
+  });
+
+  // ================= SUPER ADMIN ROUTES =================
+  router.get('/admin/dashboard', requireAdmin, (_req, res) => {
+    const db = readDb();
+    const totalBusiness = roundMoney(
+      db.payments.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0)
+    );
+    const totalRoiDistributed = roundMoney(db.roiLedger.reduce((s, r) => s + r.creditedRoi, 0));
+    const totalDirectIncome = roundMoney(db.directIncome.reduce((s, d) => s + d.amount, 0));
+    const totalLevelIncome = roundMoney(db.levelIncome.reduce((s, l) => s + l.amount, 0));
+    const totalTokensDistributed = roundMoney(db.tokens.reduce((s, t) => s + t.tokens, 0));
+    const totalDirectFlash = roundMoney(
+      db.commissionLedger
+        .filter((c) => c.sourceType === 'direct_referral' && c.entryType === 'flash')
+        .reduce((s, c) => s + c.commissionAmount, 0)
+    );
+    const totalRoiFlash = roundMoney(
+      db.commissionLedger
+        .filter((c) => c.sourceType === 'roi_level' && (c.entryType === 'flash' || c.entryType === 'locked_missed'))
+        .reduce((s, c) => s + c.commissionAmount, 0)
+    );
+
+    const pendingPayments = db.payments.filter((p) => p.status === 'pending').length;
+    const approvedPayments = db.payments.filter((p) => p.status === 'approved').length;
+    const rejectedPayments = db.payments.filter((p) => p.status === 'rejected').length;
+
+    res.json({
+      stats: {
+        totalRegisteredUsers: db.users.length,
+        totalActiveUsers: db.users.filter((u) => u.status === 'active').length,
+        totalInvestmentIds: db.userIds.length,
+        totalActiveIds: db.userIds.filter((i) => i.activationStatus === 'active').length,
+        totalBusiness,
+        totalPayments: db.payments.length,
+        pendingPayments,
+        approvedPayments,
+        rejectedPayments,
+        totalRoiDistributed,
+        totalDirectIncome,
+        totalLevelIncome,
+        totalTokensDistributed,
+        totalDirectFlash,
+        totalRoiFlash,
+      },
+      users: db.users.map(stripUser),
+      userIds: db.userIds,
+      packages: [...db.packages].sort((a, b) => a.order - b.order),
+      payments: db.payments,
+      referrals: db.referrals,
+      roiLedger: db.roiLedger,
+      commissionLedger: db.commissionLedger,
+      directIncome: db.directIncome,
+      levelIncome: db.levelIncome,
+      levelQualifications: db.levelQualifications,
+      rankAchievements: db.rankAchievements,
+      tokens: db.tokens,
+      wallets: db.wallets,
+      walletTransactions: db.walletTransactions,
+      notifications: db.notifications.filter((n) => n.userId === 'ADMIN').slice(0, 80),
+      supportTickets: db.supportTickets,
+      contactInquiries: db.contactInquiries,
+      admins: db.admins.map(stripAdmin),
+      auditLogs: db.auditLogs.slice(0, 200),
+      settings: db.settings,
+      mongoCollections: MONGO_COLLECTIONS,
+      storageMode: isMongoConfigured() ? 'mongodb_configured' : 'transactional_local_ledger',
+    });
+  });
+
+  router.get('/admin/genealogy', requireAdmin, (req, res) => {
+    const db = readDb();
+    const rootCode = sanitizeString(req.query.rootIdCode, 40).toUpperCase();
+    const rootCandidates = db.userIds.filter((i) => i.parentIdCode === null);
+    const chosen = rootCode
+      ? db.userIds.find((i) => i.idCode.toUpperCase() === rootCode)
+      : rootCandidates[0] || db.userIds[0];
+
+    if (!chosen) {
+      res.json({ tree: null, roots: [] });
+      return;
+    }
+
+    res.json({
+      tree: buildGenealogyTree(db, chosen.idCode, 10),
+      roots: rootCandidates.map((r) => ({ idCode: r.idCode, memberName: r.memberName, memberCode: r.memberCode })),
+      currentRoot: chosen.idCode,
+    });
+  });
+
+  router.post('/admin/payments/:id/approve', requireAdmin, async (req, res) => {
+    try {
+      const outcome = await withTransaction((draft) => {
+        const payment = draft.payments.find((p) => p.id === req.params.id);
+        if (!payment) throw new Error('Payment record not found.');
+        return approvePaymentAndActivate(draft, payment, req.session!.sub, req.session!.email);
+      });
+      res.json({ ok: true, ...outcome });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Approval failed.' });
+    }
+  });
+
+  router.post('/admin/payments/:id/reject', requireAdmin, async (req, res) => {
+    try {
+      const reason = sanitizeString(req.body?.reason, 500) || 'Transaction could not be verified on-chain.';
+      await withTransaction((draft) => {
+        const payment = draft.payments.find((p) => p.id === req.params.id);
+        if (!payment) throw new Error('Payment record not found.');
+        if (payment.status !== 'pending') {
+          throw new Error('This payment has already been reviewed.');
+        }
+        const now = new Date().toISOString();
+        payment.status = 'rejected';
+        payment.rejectionReason = reason;
+        payment.reviewedByAdminId = req.session!.sub;
+        payment.reviewedAt = now;
+        payment.updatedAt = now;
+
+        const wallet = ensureWallet(draft, payment.userId, payment.memberCode);
+        wallet.pendingBalance = roundMoney(Math.max(0, wallet.pendingBalance - payment.amount));
+        wallet.updatedAt = now;
+
+        draft.walletTransactions.unshift({
+          id: generateId('wtx'),
+          transactionId: nextTransactionId(draft),
+          userId: payment.userId,
+          memberCode: payment.memberCode,
+          idCode: payment.idCode,
+          walletSection: 'main',
+          incomeType: 'package_payment_rejected',
+          direction: 'info',
+          amount: payment.amount,
+          unit: 'USD',
+          referenceId: payment.paymentReference,
+          status: 'rejected',
+          description: `Payment rejected: ${reason}`,
+          createdAt: now,
+        });
+
+        pushNotification(
+          draft,
+          payment.userId,
+          'payment_rejected',
+          `Payment Rejected: ${payment.paymentReference}`,
+          `${payment.idCode} ($${payment.amount}) rejected. Reason: ${reason}`,
+          payment.paymentReference
+        );
+        pushAudit(
+          draft,
+          'super_admin',
+          req.session!.sub,
+          req.session!.email,
+          'REJECT_PAYMENT',
+          'Payment',
+          payment.paymentReference,
+          `Rejected ${payment.idCode} ($${payment.amount}). Reason: ${reason}`
+        );
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Rejection failed.' });
+    }
+  });
+
+  // Trigger Monthly ROI batch for YYYY-MM (credits on exact last calendar date of that month)
+  router.post('/admin/roi/run', requireAdmin, async (req, res) => {
+    try {
+      const periodKey = sanitizeString(req.body?.periodKey, 7);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodKey)) {
+        res.status(400).json({ error: 'Period must be formatted as YYYY-MM (e.g. 2026-12).' });
+        return;
+      }
+      const summary = await withTransaction((draft) =>
+        runMonthlyRoiBatch(draft, periodKey, req.session!.sub, req.session!.email)
+      );
+      res.json({ ok: true, summary });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'ROI batch run failed.' });
+    }
+  });
+
+  // Update configurable MLM rules, website settings, BEP20 wallet & QR code
+  router.put('/admin/settings', requireAdmin, async (req, res) => {
+    try {
+      if (req.session!.role !== 'super_admin') {
+        res.status(403).json({ error: 'Only Super Administrators can modify system settings.' });
+        return;
+      }
+      const body = req.body || {};
+
+      const updated = await withTransaction((draft) => {
+        const s = draft.settings;
+        if (typeof body.siteName === 'string' && body.siteName.trim()) s.siteName = sanitizeString(body.siteName, 80);
+        if (typeof body.tagline === 'string') s.tagline = sanitizeString(body.tagline, 300);
+        if (typeof body.supportEmail === 'string' && isValidEmail(body.supportEmail.trim())) s.supportEmail = body.supportEmail.trim();
+        if (typeof body.contactPhone === 'string') s.contactPhone = sanitizeString(body.contactPhone, 40);
+        if (typeof body.companyAddress === 'string') s.companyAddress = sanitizeString(body.companyAddress, 200);
+
+        if (typeof body.monthlyRoiRate === 'number' && body.monthlyRoiRate > 0 && body.monthlyRoiRate <= 0.5) {
+          s.monthlyRoiRate = body.monthlyRoiRate;
+        }
+        if (typeof body.investorCapMultiplier === 'number' && body.investorCapMultiplier >= 1 && body.investorCapMultiplier <= 10) {
+          s.investorCapMultiplier = body.investorCapMultiplier;
+        }
+        if (typeof body.participantCapMultiplier === 'number' && body.participantCapMultiplier >= 1 && body.participantCapMultiplier <= 10) {
+          s.participantCapMultiplier = body.participantCapMultiplier;
+        }
+        if (typeof body.allowMultipleIds === 'boolean') s.allowMultipleIds = body.allowMultipleIds;
+        if (typeof body.maxIdsPerUser === 'number' && body.maxIdsPerUser >= 0 && body.maxIdsPerUser <= 1000) {
+          s.maxIdsPerUser = Math.floor(body.maxIdsPerUser);
+        }
+        if (Array.isArray(body.directReferralRates) && body.directReferralRates.length === 10) {
+          const valid = body.directReferralRates.every((n: unknown) => typeof n === 'number' && n >= 0 && n <= 50);
+          if (valid) s.directReferralRates = body.directReferralRates.map((n: number) => Number(n));
+        }
+        if (Array.isArray(body.roiLevelRates) && body.roiLevelRates.length === 10) {
+          const valid = body.roiLevelRates.every((n: unknown) => typeof n === 'number' && n >= 0 && n <= 50);
+          if (valid) s.roiLevelRates = body.roiLevelRates.map((n: number) => Number(n));
+        }
+        if (typeof body.flashTreatmentLabel === 'string' && body.flashTreatmentLabel.trim()) {
+          s.flashTreatmentLabel = sanitizeString(body.flashTreatmentLabel, 140);
+        }
+        if (Array.isArray(body.levelUnlockTiers) && body.levelUnlockTiers.length === 4) {
+          s.levelUnlockTiers = body.levelUnlockTiers.map((t: Record<string, unknown>) => ({
+            label: sanitizeString(t.label, 80),
+            incrementalRequired: Math.max(0, Number(t.incrementalRequired) || 0),
+            cumulativeRequired: Math.max(0, Number(t.cumulativeRequired) || 0),
+            levels: Array.isArray(t.levels) ? t.levels.map((lv) => Number(lv)).filter((lv) => lv >= 1 && lv <= 10) : [],
+          }));
+        }
+        if (Array.isArray(body.ranks) && body.ranks.length === 5) {
+          s.ranks = body.ranks.map((r: Record<string, unknown>, idx: number) => ({
+            rank: (['SILVER', 'GOLD', 'PLATINUM', 'DIAMOND', 'ROYAL DIAMOND'] as const)[idx],
+            teamBusinessRequired: Math.max(1, Number(r.teamBusinessRequired) || 1),
+            tokenReward: Math.max(0, Number(r.tokenReward) || 0),
+          }));
+        }
+
+        // BEP20 Payment Settings
+        if (typeof body.bep20WalletAddress === 'string') {
+          s.bep20WalletAddress = sanitizeString(body.bep20WalletAddress, 100);
+        }
+        if (typeof body.bep20AssetLabel === 'string' && body.bep20AssetLabel.trim()) {
+          s.bep20AssetLabel = sanitizeString(body.bep20AssetLabel, 80);
+        }
+        if (body.bep20QrDataUrl === null || body.bep20QrDataUrl === '') {
+          s.bep20QrDataUrl = null;
+        } else if (typeof body.bep20QrDataUrl === 'string') {
+          if (!isValidImageDataUrl(body.bep20QrDataUrl, 2 * 1024 * 1024)) {
+            throw new Error('QR code image must be a valid PNG/JPEG/WebP under 2 MB.');
+          }
+          s.bep20QrDataUrl = body.bep20QrDataUrl;
+        }
+        if (typeof body.paymentInstructions === 'string') {
+          s.paymentInstructions = sanitizeString(body.paymentInstructions, 1200);
+        }
+        if (typeof body.paymentConfirmationRules === 'string') {
+          s.paymentConfirmationRules = sanitizeString(body.paymentConfirmationRules, 1200);
+        }
+
+        s.updatedAt = new Date().toISOString();
+
+        pushAudit(
+          draft,
+          'super_admin',
+          req.session!.sub,
+          req.session!.email,
+          'UPDATE_SYSTEM_SETTINGS',
+          'Settings',
+          'global',
+          'Updated MLM plan / BEP20 / website configuration.'
+        );
+        return s;
+      });
+      res.json({ settings: updated });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Settings update failed.' });
+    }
+  });
+
+  // Update package attributes
+  router.put('/admin/packages/:id', requireAdmin, async (req, res) => {
+    try {
+      const updated = await withTransaction((draft) => {
+        const pkg = draft.packages.find((p) => p.id === req.params.id);
+        if (!pkg) throw new Error('Package not found.');
+        if (typeof req.body?.amount === 'number' && req.body.amount > 0) pkg.amount = req.body.amount;
+        if (typeof req.body?.monthlyRoiRate === 'number' && req.body.monthlyRoiRate > 0 && req.body.monthlyRoiRate <= 0.5) {
+          pkg.monthlyRoiRate = req.body.monthlyRoiRate;
+        }
+        if (typeof req.body?.active === 'boolean') pkg.active = req.body.active;
+        if (typeof req.body?.description === 'string') pkg.description = sanitizeString(req.body.description, 240);
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'UPDATE_PACKAGE', 'Package', pkg.id, `Updated ${pkg.name} ($${pkg.amount}).`);
+        return pkg;
+      });
+      res.json({ package: updated });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Package update failed.' });
+    }
+  });
+
+  // Admin Wallet adjustment (permanent ledger entry)
+  router.post('/admin/wallets/adjust', requireAdmin, async (req, res) => {
+    try {
+      const userId = sanitizeString(req.body?.userId, 80);
+      const direction = req.body?.direction === 'debit' ? 'debit' : 'credit';
+      const unit = req.body?.unit === 'TOKEN' ? 'TOKEN' : 'USD';
+      const amount = Number(req.body?.amount);
+      const note = sanitizeString(req.body?.note, 300) || 'Administrator ledger adjustment';
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        res.status(400).json({ error: 'Amount must be a positive number.' });
+        return;
+      }
+
+      await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === userId);
+        if (!user) throw new Error('Member not found.');
+        const wallet = ensureWallet(draft, user.id, user.memberCode);
+        const now = new Date().toISOString();
+
+        if (unit === 'TOKEN') {
+          if (direction === 'debit' && wallet.tokenBalance < amount) {
+            throw new Error('Insufficient token balance for debit.');
+          }
+          wallet.tokenBalance = roundMoney(direction === 'credit' ? wallet.tokenBalance + amount : wallet.tokenBalance - amount);
+          draft.tokens.unshift({
+            id: generateId('tok'),
+            userId: user.id,
+            memberCode: user.memberCode,
+            type: 'admin_adjustment',
+            tokens: direction === 'credit' ? amount : -amount,
+            referenceId: req.session!.email,
+            description: note,
+            createdAt: now,
+          });
+        } else {
+          if (direction === 'debit' && wallet.availableBalance < amount) {
+            throw new Error('Insufficient available balance for debit.');
+          }
+          wallet.availableBalance = roundMoney(
+            direction === 'credit' ? wallet.availableBalance + amount : wallet.availableBalance - amount
+          );
+          if (direction === 'credit') {
+            wallet.totalCredited = roundMoney(wallet.totalCredited + amount);
+          } else {
+            wallet.totalDebited = roundMoney(wallet.totalDebited + amount);
+          }
+        }
+        wallet.updatedAt = now;
+
+        draft.walletTransactions.unshift({
+          id: generateId('wtx'),
+          transactionId: nextTransactionId(draft),
+          userId: user.id,
+          memberCode: user.memberCode,
+          idCode: null,
+          walletSection: unit === 'TOKEN' ? 'token' : 'main',
+          incomeType: direction === 'credit' ? 'admin_credit' : 'admin_debit',
+          direction,
+          amount,
+          unit,
+          referenceId: req.session!.email,
+          status: 'completed',
+          description: note,
+          createdAt: now,
+        });
+
+        pushAudit(
+          draft,
+          'super_admin',
+          req.session!.sub,
+          req.session!.email,
+          'WALLET_ADJUSTMENT',
+          'Wallet',
+          user.memberCode,
+          `${direction.toUpperCase()} ${amount} ${unit} — ${note}`
+        );
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Wallet adjustment failed.' });
+    }
+  });
+
+  // Admin member status toggle
+  router.put('/admin/users/:id/status', requireAdmin, async (req, res) => {
+    try {
+      const status = req.body?.status;
+      if (status !== 'active' && status !== 'inactive' && status !== 'suspended') {
+        res.status(400).json({ error: 'Invalid status.' });
+        return;
+      }
+      await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.params.id);
+        if (!user) throw new Error('User not found.');
+        user.status = status;
+        user.updatedAt = new Date().toISOString();
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'UPDATE_USER_STATUS', 'User', user.memberCode, `Status changed to ${status}.`);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Status update failed.' });
+    }
+  });
+
+  // Admin reply to support ticket
+  router.post('/admin/support/:id/reply', requireAdmin, async (req, res) => {
+    try {
+      const body = sanitizeString(req.body?.body, 2000);
+      const status = req.body?.status === 'closed' ? 'closed' : 'answered';
+      if (!body) {
+        res.status(400).json({ error: 'Reply body is required.' });
+        return;
+      }
+      await withTransaction((draft) => {
+        const t = draft.supportTickets.find((x) => x.id === req.params.id);
+        if (!t) throw new Error('Ticket not found.');
+        t.replies.push({
+          id: generateId('rep'),
+          senderRole: 'admin',
+          senderName: req.session!.name,
+          body,
+          createdAt: new Date().toISOString(),
+        });
+        t.status = status;
+        t.updatedAt = new Date().toISOString();
+        pushNotification(draft, t.userId, 'support_reply', `Support Reply: ${t.ticketCode}`, body.slice(0, 140), t.ticketCode);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Reply failed.' });
+    }
+  });
+
+  // Add additional admin role account
+  router.post('/admin/roles', requireAdmin, async (req, res) => {
+    try {
+      if (req.session!.role !== 'super_admin') {
+        res.status(403).json({ error: 'Only Super Admin can create administrator accounts.' });
+        return;
+      }
+      const fullName = sanitizeString(req.body?.fullName, 120);
+      const email = sanitizeString(req.body?.email, 160).toLowerCase();
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const role = req.body?.role === 'finance_admin' || req.body?.role === 'support_admin' ? req.body.role : 'super_admin';
+
+      if (!fullName || !isValidEmail(email) || password.length < 10) {
+        res.status(400).json({ error: 'Provide name, valid email, and password (min 10 characters).' });
+        return;
+      }
+      const created = await withTransaction((draft) => {
+        if (draft.admins.some((a) => a.email.toLowerCase() === email)) {
+          throw new Error('Admin email already exists.');
+        }
+        const { hash, salt } = hashPassword(password);
+        const now = new Date().toISOString();
+        const adm = {
+          id: generateId('adm'),
+          email,
+          fullName,
+          role: role as 'super_admin' | 'finance_admin' | 'support_admin',
+          passwordHash: hash,
+          passwordSalt: salt,
+          active: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.admins.push(adm);
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'CREATE_ADMIN_ROLE', 'Admin', adm.email, `Created ${role} account.`);
+        return stripAdmin(adm);
+      });
+      res.status(201).json({ admin: created });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Admin creation failed.' });
+    }
+  });
+
+  // Safe CSV Report Export
+  router.get('/admin/reports/:kind', requireAdmin, (req, res) => {
+    const db = readDb();
+    const kind = sanitizeString(req.params.kind, 40);
+    let headers: string[] = [];
+    let rows: unknown[][] = [];
+
+    if (kind === 'members') {
+      headers = ['Member Code', 'Full Name', 'Email', 'Mobile', 'Sponsor', 'Status', 'Joined'];
+      rows = db.users.map((u) => [u.memberCode, u.fullName, u.email, u.mobile, u.sponsorIdCode || 'ROOT', u.status, u.createdAt]);
+    } else if (kind === 'payments') {
+      headers = ['Reference', 'Member Code', 'ID Code', 'Purpose', 'Package', 'Amount', 'Tx Hash', 'Status', 'Created'];
+      rows = db.payments.map((p) => [p.paymentReference, p.memberCode, p.idCode, p.purpose, p.packageName, p.amount, p.txHash, p.status, p.createdAt]);
+    } else if (kind === 'roi') {
+      headers = ['Period', 'Payout Date', 'ID Code', 'Investment', 'Rate', 'Calculated', 'Credited', 'Cap Type', 'Remaining Cap', 'Status'];
+      rows = db.roiLedger.map((r) => [r.periodKey, r.payoutDate, r.idCode, r.investmentAmount, r.roiRate, r.calculatedRoi, r.creditedRoi, r.capType, r.capRemainingAfter, r.status]);
+    } else if (kind === 'commissions') {
+      headers = ['Source', 'Entry Type', 'Level', 'From ID', 'To ID', 'Base Amount', 'Percent', 'Amount', 'Destination', 'Date'];
+      rows = db.commissionLedger.map((c) => [c.sourceType, c.entryType, c.level, c.fromIdCode, c.toIdCode || 'FLASH', c.baseAmount, c.percentage, c.commissionAmount, c.accountingDestination, c.createdAt]);
+    } else {
+      res.status(400).json({ error: 'Unknown report type.' });
+      return;
+    }
+
+    const csv = [headers.map(safeCsvCell).join(','), ...rows.map((r) => r.map(safeCsvCell).join(','))].join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="avenjaunity-${kind}.csv"`);
+    res.send(csv);
+  });
+
+  return router;
+}

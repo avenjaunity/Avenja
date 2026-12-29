@@ -1,0 +1,150 @@
+import { useCallback, useEffect, useState } from 'react';
+import { apiFetch, setAuthToken } from './lib/api.ts';
+import type { AdminUser, MemberUser, PublicBootstrap } from './types.ts';
+import { LandingPage } from './components/LandingPage.tsx';
+import { AuthModal, type AuthMode } from './components/AuthModal.tsx';
+import { UserDashboard } from './components/UserDashboard.tsx';
+import { AdminPanel } from './components/AdminPanel.tsx';
+
+type View = 'home' | 'dashboard' | 'admin';
+
+export default function App() {
+  const [bootstrap, setBootstrap] = useState<PublicBootstrap | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [view, setView] = useState<View>('home');
+
+  const [memberUser, setMemberUser] = useState<MemberUser | null>(null);
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [dashboardSection, setDashboardSection] = useState<'dashboard' | 'buy-new-id'>('dashboard');
+
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [initialRefCode, setInitialRefCode] = useState('');
+
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const res = await apiFetch<PublicBootstrap>('/api/public/bootstrap');
+      setBootstrap(res);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to connect to AVENJAUNITY server.');
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBootstrap();
+
+    // Detect referral link query parameter (?ref=AVJ100001) or route path
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref');
+    if (ref) {
+      setInitialRefCode(ref.trim().toUpperCase());
+      setAuthMode('register');
+      setAuthOpen(true);
+    } else if (window.location.pathname === '/register') {
+      setAuthMode('register');
+      setAuthOpen(true);
+    } else if (window.location.pathname === '/login') {
+      setAuthMode('login');
+      setAuthOpen(true);
+    } else if (window.location.pathname === '/admin') {
+      setAuthMode('admin');
+      setAuthOpen(true);
+    }
+  }, [loadBootstrap]);
+
+  function openAuth(mode: AuthMode) {
+    setAuthMode(mode);
+    setAuthOpen(true);
+  }
+
+  function handleLogout() {
+    setAuthToken(null);
+    setMemberUser(null);
+    setAdminUser(null);
+    setView('home');
+    setDashboardSection('dashboard');
+    loadBootstrap();
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#07101F] p-6 text-center text-white">
+        <h1 className="font-display text-2xl font-bold">AVENJAUNITY</h1>
+        <p className="mt-3 max-w-md text-sm text-slate-300">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadBootstrap}
+          className="mt-5 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
+        >
+          Retry Connection
+        </button>
+      </div>
+    );
+  }
+
+  if (!bootstrap) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#07101F] text-sm font-medium text-slate-300">
+        Loading AVENJAUNITY...
+      </div>
+    );
+  }
+
+  if (view === 'dashboard' && memberUser) {
+    return (
+      <UserDashboard
+        initialSection={dashboardSection}
+        onLogout={handleLogout}
+        onGoHome={() => setView('home')}
+      />
+    );
+  }
+
+  if (view === 'admin' && adminUser) {
+    return (
+      <AdminPanel
+        admin={adminUser}
+        onLogout={handleLogout}
+        onGoHome={() => setView('home')}
+      />
+    );
+  }
+
+  return (
+    <>
+      <LandingPage
+        data={bootstrap}
+        onOpenAuth={openAuth}
+        onGoToPortal={() => setView(adminUser ? 'admin' : 'dashboard')}
+        authenticatedLabel={
+          adminUser ? 'Admin Console' : memberUser ? 'Open Dashboard' : null
+        }
+      />
+
+      <AuthModal
+        open={authOpen}
+        initialMode={authMode}
+        initialReferralCode={initialRefCode}
+        packages={bootstrap.packages}
+        adminSetupRequired={bootstrap.adminSetupRequired}
+        onClose={() => setAuthOpen(false)}
+        onMemberAuthenticated={(user, _token, openBuyFlow) => {
+          setMemberUser(user);
+          setAdminUser(null);
+          setAuthOpen(false);
+          setDashboardSection(openBuyFlow ? 'buy-new-id' : 'dashboard');
+          setView('dashboard');
+          loadBootstrap();
+        }}
+        onAdminAuthenticated={(admin) => {
+          setAdminUser(admin);
+          setMemberUser(null);
+          setAuthOpen(false);
+          setView('admin');
+          loadBootstrap();
+        }}
+      />
+    </>
+  );
+}

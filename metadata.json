@@ -1,0 +1,6 @@
+{
+  "name": "AVENJAUNITY",
+  "description": "Institutional multi-level membership, ROI accounting, BEP20 payment verification, interactive genealogy tree, and rank reward platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

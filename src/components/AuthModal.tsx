@@ -1,0 +1,453 @@
+import { useEffect, useState } from 'react';
+import { X, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { apiFetch, setAuthToken } from '../lib/api.ts';
+import type { AdminUser, MemberUser, PackageItem } from '../types.ts';
+import { formatUsdPrecise } from '../lib/format.ts';
+import { Logo } from './Logo.tsx';
+
+export type AuthMode = 'login' | 'register' | 'admin';
+
+interface AuthModalProps {
+  open: boolean;
+  initialMode: AuthMode;
+  initialReferralCode?: string;
+  packages: PackageItem[];
+  adminSetupRequired: boolean;
+  onClose: () => void;
+  onMemberAuthenticated: (user: MemberUser, token: string, openBuyFlow?: boolean) => void;
+  onAdminAuthenticated: (admin: AdminUser, token: string) => void;
+}
+
+export function AuthModal({
+  open,
+  initialMode,
+  initialReferralCode = '',
+  packages,
+  adminSetupRequired,
+  onClose,
+  onMemberAuthenticated,
+  onAdminAuthenticated,
+}: AuthModalProps) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [showPass, setShowPass] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Registration state
+  const [fullName, setFullName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [referralNumber, setReferralNumber] = useState(initialReferralCode);
+  const [packageId, setPackageId] = useState(
+    packages.find((p) => p.amount === 100)?.id || packages[0]?.id || 'pkg_gold'
+  );
+  const [sponsorLookup, setSponsorLookup] = useState<{ found: boolean; sponsorName?: string; sponsorIdCode?: string } | null>(null);
+
+  // Login / Admin state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [adminName, setAdminName] = useState('Super Administrator');
+  const [adminConfirm, setAdminConfirm] = useState('');
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError(null);
+  }, [initialMode, open]);
+
+  useEffect(() => {
+    if (initialReferralCode) {
+      setReferralNumber(initialReferralCode.toUpperCase());
+    }
+  }, [initialReferralCode]);
+
+  useEffect(() => {
+    const code = referralNumber.trim().toUpperCase();
+    if (!open || mode !== 'register' || code.length < 4) {
+      setSponsorLookup(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      apiFetch<{ found: boolean; sponsorName?: string; sponsorIdCode?: string }>(`/api/public/sponsor/${encodeURIComponent(code)}`)
+        .then((res) => setSponsorLookup(res))
+        .catch(() => setSponsorLookup(null));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [referralNumber, mode, open]);
+
+  if (!open) return null;
+
+  async function handleMemberLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+      });
+      setAuthToken(res.token);
+      onMemberAuthenticated(res.user, res.token, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign in failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRegister(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName,
+          mobile,
+          email,
+          password,
+          confirmPassword,
+          referralNumber,
+          packageId,
+        }),
+      });
+      setAuthToken(res.token);
+      onMemberAuthenticated(res.user, res.token, true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Registration failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAdminSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      if (adminSetupRequired) {
+        if (loginPassword !== adminConfirm) {
+          setError('Passwords do not match.');
+          setBusy(false);
+          return;
+        }
+        const res = await apiFetch<{ token: string; admin: AdminUser }>('/api/admin/setup', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: adminName,
+            email: loginEmail,
+            password: loginPassword,
+            confirmPassword: adminConfirm,
+          }),
+        });
+        setAuthToken(res.token);
+        onAdminAuthenticated(res.admin, res.token);
+      } else {
+        const res = await apiFetch<{ token: string; admin: AdminUser }>('/api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        });
+        setAuthToken(res.token);
+        onAdminAuthenticated(res.admin, res.token);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Admin authentication failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050B16]/75 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-[#07101F] px-6 py-4">
+          <Logo tone="light" compact />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="p-6">
+          {/* Interactive mode switcher */}
+          <div className="mb-6 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+            {([
+              { id: 'login', label: 'Member Login' },
+              { id: 'register', label: 'Register' },
+              { id: 'admin', label: 'Admin Portal' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setMode(tab.id);
+                  setError(null);
+                }}
+                className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mode === tab.id
+                    ? 'bg-white text-[#0B172A] shadow-sm'
+                    : 'text-slate-600 hover:text-[#0B172A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {error && (
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+              {error}
+            </div>
+          )}
+
+          {mode === 'login' && (
+            <form onSubmit={handleMemberLogin} className="space-y-4">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#0B172A]">Sign in to your account</h2>
+                <p className="mt-1 text-sm text-slate-500">Access your IDs, monthly ROI ledger, genealogy tree, and wallets.</p>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="member@example.com"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Password</label>
+                <div className="relative">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 pr-10 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-[#0B172A] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#11223D] disabled:opacity-60"
+              >
+                {busy ? 'Signing in...' : 'Sign In'}
+              </button>
+            </form>
+          )}
+
+          {mode === 'register' && (
+            <form onSubmit={handleRegister} className="space-y-3.5">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#0B172A]">Create Member Account</h2>
+                <p className="mt-1 text-sm text-slate-500">Receive your unique Member ID, referral link, and primary position.</p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Alex Morgan"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Mobile Number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="+1 555 234 5678"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min. 8 characters"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Confirm Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Referral Number (Optional for Root)</label>
+                  <input
+                    type="text"
+                    value={referralNumber}
+                    onChange={(e) => setReferralNumber(e.target.value.toUpperCase())}
+                    placeholder="AVJ100001 or AVJ100001-01"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                  {sponsorLookup && (
+                    <p className={`mt-1 text-xs ${sponsorLookup.found ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {sponsorLookup.found
+                        ? `Sponsor: ${sponsorLookup.sponsorName} (${sponsorLookup.sponsorIdCode})`
+                        : 'Sponsor code not found'}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Initial Package</label>
+                  <select
+                    value={packageId}
+                    onChange={(e) => setPackageId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  >
+                    {packages.filter((p) => p.active).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — {formatUsdPrecise(p.amount)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Your position activates after you submit your BEP20 payment hash and an administrator verifies the transfer.
+              </p>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
+              >
+                {busy ? 'Creating Account...' : 'Create Account'}
+              </button>
+            </form>
+          )}
+
+          {mode === 'admin' && (
+            <form onSubmit={handleAdminSubmit} className="space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 rounded-lg bg-[#0B172A] p-2 text-[#E0BF6A]">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-xl font-bold text-[#0B172A]">
+                    {adminSetupRequired ? 'Initialize Super Admin' : 'Super Admin Sign In'}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {adminSetupRequired
+                      ? 'First-run setup: claim the administrator account. This setup locks permanently once created.'
+                      : 'Sign in to verify BEP20 payments, run monthly ROI, and manage AVENJAUNITY rules.'}
+                  </p>
+                </div>
+              </div>
+              {adminSetupRequired && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Administrator Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={adminName}
+                    onChange={(e) => setAdminName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Admin Email</label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="avenjaunity@gmail.com"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  {adminSetupRequired ? 'Choose Strong Password (min. 10 chars)' : 'Password'}
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={adminSetupRequired ? 10 : 1}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+              {adminSetupRequired && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Confirm Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={10}
+                    value={adminConfirm}
+                    onChange={(e) => setAdminConfirm(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-[#0B172A] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#11223D] disabled:opacity-60"
+              >
+                {busy ? 'Authenticating...' : adminSetupRequired ? 'Claim Super Admin Account' : 'Enter Admin Panel'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
