@@ -470,6 +470,19 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
           })}
         </nav>
 
+        {admin.id === 'env_company_master' && onUseMemberMode && (
+          <div className="border-t border-white/10 p-3">
+            <button
+              type="button"
+              onClick={onUseMemberMode}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-3 text-xs font-bold text-white shadow-lg hover:bg-emerald-500"
+            >
+              <Users className="h-4 w-4" />
+              Login as Member
+            </button>
+          </div>
+        )}
+
         <div className="border-t border-white/10 p-3">
           <button
             type="button"
