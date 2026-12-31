@@ -1,3 +1,5 @@
+import avenjaUnityLogo from '../assets/avenja-unity-logo.svg';
+
 interface LogoProps {
   tone?: 'light' | 'dark';
   compact?: boolean;
@@ -6,19 +8,23 @@ interface LogoProps {
 export function LogoMark({ className = 'w-7 h-7' }: { className?: string }) {
   return (
     <img
-      src="/src/assets/avenja-unity-logo.svg"
+      src={avenjaUnityLogo}
       alt="Avenja Unity"
-      className={className}
+      className={`object-contain object-left ${className}`}
+      aria-hidden="true"
     />
   );
 }
 
 export function Logo({ tone = 'light', compact = false }: LogoProps) {
   return (
-    <img
-      src="/src/assets/avenja-unity-logo.svg"
-      alt="Avenja Unity — Grow Together... Prosper Forever..."
-      className={compact ? 'h-8 w-auto max-w-[190px] object-contain' : 'h-12 w-auto max-w-[260px] object-contain'}
-    />
+    <span className="inline-flex items-center shrink-0">
+      <img
+        src={avenjaUnityLogo}
+        alt="Avenja Unity — Grow Together... Prosper Forever..."
+        className={compact ? 'h-8 w-auto max-w-[180px] object-contain' : 'h-10 w-auto max-w-[240px] object-contain'}
+        data-tone={tone}
+      />
+    </span>
   );
 }
