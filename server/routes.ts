@@ -926,7 +926,9 @@ export function createApiRouter() {
     try {
       const walletAddress = sanitizeString(req.body?.walletAddress, 240);
       const payoutMethod = sanitizeString(req.body?.payoutMethod, 60) || 'USDT BEP20';
+      const walletQrImageDataUrl = typeof req.body?.walletQrImageDataUrl === 'string' ? req.body.walletQrImageDataUrl : '';
       if (!walletAddress) throw new Error('Enter your receiving wallet address.');
+      if (walletQrImageDataUrl && (!/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(walletQrImageDataUrl) || walletQrImageDataUrl.length > 1400000)) throw new Error('Upload a valid PNG, JPG or WEBP wallet QR screenshot under 1 MB.');
       if (payoutMethod === 'USDT BEP20' && !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
         throw new Error('Enter a valid BEP20 (EVM) wallet address beginning with 0x.');
       }
@@ -936,9 +938,10 @@ export function createApiRouter() {
         const hasPending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
         if (hasPending) throw new Error('Wallet address cannot be changed while a withdrawal request is pending.');
         user.walletAddress = walletAddress;
+        if (walletQrImageDataUrl) user.walletQrImageDataUrl = walletQrImageDataUrl;
         user.updatedAt = new Date().toISOString();
         pushAudit(draft, 'member', user.id, user.memberCode, 'UPDATE_WITHDRAWAL_WALLET', 'Wallet Address', user.id, 'Updated saved withdrawal wallet address.');
-        return { walletAddress: user.walletAddress };
+        return { walletAddress: user.walletAddress, walletQrImageDataUrl: user.walletQrImageDataUrl || null };
       });
       res.json({ user: updated });
     } catch (err) {
@@ -957,6 +960,7 @@ export function createApiRouter() {
         const user = draft.users.find((u) => u.id === req.session!.sub);
         if (!user || user.status !== 'active') throw new Error('Only active member accounts can request withdrawals.');
         const payoutAddress = sanitizeString(user.walletAddress, 240);
+        if (!user.walletQrImageDataUrl) throw new Error('Upload and save your wallet QR screenshot before submitting a withdrawal request.');
         if (!payoutAddress) throw new Error('Save your withdrawal wallet address before submitting a request.');
         if (payoutMethod === 'USDT BEP20' && !/^0x[a-fA-F0-9]{40}$/.test(payoutAddress)) throw new Error('Your saved BEP20 wallet address is invalid. Update it before requesting withdrawal.');
         const wallet = ensureWallet(draft, user.id, user.memberCode);
@@ -993,6 +997,7 @@ export function createApiRouter() {
           availableBalanceAtRequest: wallet.availableBalance,
           payoutMethod,
           payoutAddress,
+          walletQrImageDataUrl: user.walletQrImageDataUrl,
           memberNote,
           status: 'pending' as const,
           adminNote: null,
