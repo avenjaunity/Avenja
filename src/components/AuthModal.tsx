@@ -333,7 +333,7 @@ export function AuthModal({
                   >
                     {packages.filter((p) => p.active).map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} — {formatUsdPrecise(p.amount)}
+                        {p.name} — ${p.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}
                       </option>
                     ))}
                   </select>
