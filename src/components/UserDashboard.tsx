@@ -34,7 +34,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { GenealogyNode, MemberDashboardData } from '../types.ts';
 import {
   formatDate,
@@ -214,10 +214,11 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
     e.preventDefault();
     setBanner(null);
     try {
-      await apiFetch('/api/member/profile', {
+      const saved = await apiFetch<{ token: string }>('/api/member/profile', {
         method: 'PUT',
         body: JSON.stringify({ fullName: profName, mobile: profMobile, email: profEmail, address: profAddress, panNumber: profPan, profileImageDataUrl: profPhoto }),
       });
+      setAuthToken(saved.token);
       setBanner({ type: 'ok', text: 'Profile updated.' });
       await loadDashboard();
     } catch (err) {
