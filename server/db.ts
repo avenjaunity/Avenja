@@ -191,7 +191,7 @@ export function readDb(): DatabaseState {
  */
 export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>): Promise<T> {
   const run = async (): Promise<T> => {
-    const snapshot = structuredClone(memoryState);
+    const snapshot = structuredClone(readDb());
     try {
       const result = await fn(snapshot);
       if (!stateCollection) throw new Error('MongoDB is not initialized.');
