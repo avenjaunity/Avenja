@@ -611,6 +611,29 @@ export function createApiRouter() {
     res.json({ token, user: stripUser(user) });
   });
 
+  // Company Master only: issue a member-scoped session for its own permanent root account.
+  // This does not change database records or grant this mode to ordinary administrators.
+  router.post('/admin/company-master/member-session', requireAuth, (req, res) => {
+    if (req.session?.sub !== 'env_company_master' || req.session.role !== 'super_admin' || !isCompanyMasterConfigured()) {
+      res.status(403).json({ error: 'Only the authenticated Company Master can enter member mode.' });
+      return;
+    }
+    const db = readDb();
+    const user = db.users.find((entry) => entry.id === COMPANY_MASTER_USER_ID && entry.memberCode === COMPANY_MASTER_MEMBER_CODE);
+    if (!user || user.status !== 'active') {
+      res.status(403).json({ error: 'Company Master member account is unavailable.' });
+      return;
+    }
+    const token = signSessionToken({
+      sub: user.id,
+      role: 'member',
+      email: user.email,
+      name: user.fullName,
+      memberCode: user.memberCode,
+    });
+    res.json({ token, user: stripUser(user) });
+  });
+
   router.get('/auth/me', requireAuth, (req, res) => {
     const db = readDb();
     if (req.session!.role === 'member') {
