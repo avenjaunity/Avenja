@@ -38,8 +38,8 @@ export default function App() {
     apiFetch<{ role: 'member' | 'super_admin' | 'finance_admin' | 'support_admin'; user?: MemberUser; admin?: AdminUser }>('/api/auth/me')
       .then((session) => {
         if (!active) return;
-        if (session.user) { setMemberUser(session.user); setView('dashboard'); }
-        else if (session.admin) { setAdminUser(session.admin); setView('admin'); }
+        if (session.user) { setMemberUser(session.user); setView('dashboard'); setAuthOpen(false); }
+        else if (session.admin) { setAdminUser(session.admin); setView('admin'); setAuthOpen(false); }
       })
       .catch(() => { /* No saved session; remain on the public landing page. */ });
 

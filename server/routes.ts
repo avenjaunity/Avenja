@@ -586,6 +586,7 @@ export function createApiRouter() {
             name: 'AVENJAUNITY Company Master',
             memberCode: COMPANY_MASTER_MEMBER_CODE,
           });
+          setSessionCookie(res, token);
           res.json({
             token,
             admin: {
@@ -841,7 +842,6 @@ export function createApiRouter() {
           email: envEmail,
           name: 'Super Administrator',
         });
-        setSessionCookie(res, token);
         setSessionCookie(res, token);
         res.json({
           token,
