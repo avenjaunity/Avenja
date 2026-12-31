@@ -136,7 +136,7 @@ export function createApiRouter() {
         totalPackages: db.packages.filter((p) => p.active).length,
       },
       adminSetupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
-      storageMode: isMongoConfigured() ? 'mongodb_configured' : 'transactional_local_ledger',
+      storageMode: 'transactional_local_ledger',
     });
   });
 
