@@ -159,9 +159,10 @@ export async function initializeDatabase(): Promise<void> {
   await mongoClient.connect();
 
   const dbName = process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity';
-  stateCollection = mongoClient.db(dbName).collection<DatabaseState & { _id: string }>('app_state');
+  const collection = mongoClient.db(dbName).collection<DatabaseState & { _id: string }>('app_state');
+  stateCollection = collection;
 
-  const stored = await stateCollection.findOne({ _id: 'global' });
+  const stored = await collection.findOne({ _id: 'global' });
   if (stored) {
     const { _id: _ignored, ...state } = stored;
     memoryState = state as DatabaseState;
@@ -170,7 +171,7 @@ export async function initializeDatabase(): Promise<void> {
   }
 
   const initialState = loadFromDisk();
-  await stateCollection.insertOne({ ...initialState, _id: 'global' });
+  await collection.updateOne({ _id: 'global' }, { $setOnInsert: initialState }, { upsert: true });
   memoryState = initialState;
   console.log('[DB] Connected to MongoDB; initial state imported from local storage or defaults.');
 }
@@ -193,8 +194,9 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
     const snapshot = structuredClone(readDb());
     try {
       const result = await fn(snapshot);
-      if (!stateCollection) throw new Error('MongoDB is not initialized.');
-      await stateCollection.replaceOne({ _id: 'global' }, { ...snapshot, _id: 'global' }, { upsert: true });
+      const collection = stateCollection;
+      if (!collection) throw new Error('MongoDB is not initialized.');
+      await collection.updateOne({ _id: 'global' }, { $set: snapshot });
       memoryState = snapshot;
       return result;
     } catch (err) {
