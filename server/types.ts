@@ -459,6 +459,7 @@ export interface AuthenticatorFactorEntity {
   withdrawalRequests: WithdrawalRequestEntity[];
   notifications: NotificationEntity[];
   admins: AdminEntity[];
+  authenticatorFactors: AuthenticatorFactorEntity[];
   supportTickets: SupportTicketEntity[];
   contactInquiries: ContactInquiryEntity[];
   settings: SettingsEntity;
