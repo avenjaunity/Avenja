@@ -990,6 +990,7 @@ export function createApiRouter() {
           userId: user.id,
           memberCode: user.memberCode,
           amount,
+          availableBalanceAtRequest: wallet.availableBalance,
           payoutMethod,
           payoutAddress,
           memberNote,
