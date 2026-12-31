@@ -1400,11 +1400,11 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
 {!data.user.walletAddress || !data.user.walletQrImageDataUrl ? (
                     <>
                       <div className="md:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                        <strong>Important: One-time wallet setup.</strong> Your wallet address and QR screenshot can be saved only once and cannot be changed later from your account. Please carefully verify the address character by character and make sure the QR code belongs to the same receiving wallet before saving. An incorrect address may result in funds being sent to the wrong wallet.
+                        <strong>{data.user.walletAddress ? 'Wallet QR setup completion.' : 'Important: One-time wallet setup.'}</strong> {data.user.walletAddress ? 'Your wallet address was already saved and is locked. Enter the exact same address and upload its matching QR screenshot once. The address cannot be changed from your account.' : 'Your wallet address and QR screenshot can be saved only once and cannot be changed later from your account. Please carefully verify the address character by character and make sure the QR code belongs to the same receiving wallet before saving.'} An incorrect address may result in funds being sent to the wrong wallet.
                       </div>
                       <label className="text-xs font-semibold text-slate-600 md:col-span-2">
                         Withdrawal Wallet Address
-                        <input type="text" maxLength={240} value={withdrawAddress} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your USDT BEP20 receiving address (0x...)" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                        <input type="text" maxLength={240} value={withdrawAddress} readOnly={Boolean(data.user.walletAddress)} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your USDT BEP20 receiving address (0x...)" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal read-only:bg-slate-100 read-only:text-slate-500" />
                       </label>
                       <label className="text-xs font-semibold text-slate-600 md:col-span-2">
                         Wallet QR Screenshot (required)
