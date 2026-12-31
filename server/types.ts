@@ -297,6 +297,7 @@ export interface WithdrawalRequestEntity {
   availableBalanceAtRequest?: number;
   payoutMethod: string;
   payoutAddress: string;
+  walletQrImageDataUrl?: string;
   memberNote: string;
   status: 'pending' | 'approved' | 'rejected';
   adminNote: string | null;
