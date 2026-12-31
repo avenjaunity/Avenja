@@ -102,9 +102,10 @@ interface AdminPanelProps {
   admin: AdminUser;
   onLogout: () => void;
   onGoHome: () => void;
+  onUseMemberMode?: () => void;
 }
 
-export function AdminPanel({ admin, onLogout, onGoHome }: AdminPanelProps) {
+export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: AdminPanelProps) {
   const [mod, setMod] = useState<AdminModule>('dashboard');
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -466,6 +467,11 @@ export function AdminPanel({ admin, onLogout, onGoHome }: AdminPanelProps) {
           </div>
           <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
             <span>{data.storageMode === 'mongodb_configured' ? 'MongoDB Atlas Configured' : 'Durable Transactional Ledger'}</span>
+            {admin.id === 'env_company_master' && onUseMemberMode && (
+              <button type="button" onClick={onUseMemberMode} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+                Use as Member
+              </button>
+            )}
           </div>
         </header>
 
