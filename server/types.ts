@@ -293,6 +293,7 @@ export interface WithdrawalRequestEntity {
   userId: string;
   memberCode: string;
   amount: number;
+  availableBalanceAtRequest?: number;
   payoutMethod: string;
   payoutAddress: string;
   memberNote: string;
