@@ -937,6 +937,8 @@ export function createApiRouter() {
         if (!user || user.status !== 'active') throw new Error('Active member account required.');
         const hasPending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
         if (hasPending) throw new Error('Wallet address cannot be changed while a withdrawal request is pending.');
+        if (user.walletAddress || user.walletQrImageDataUrl) throw new Error('Your withdrawal wallet address and QR are already saved. Contact support if they need correction.');
+        if (!walletQrImageDataUrl) throw new Error('Upload your wallet QR screenshot before saving your withdrawal wallet.');
         user.walletAddress = walletAddress;
         if (walletQrImageDataUrl) user.walletQrImageDataUrl = walletQrImageDataUrl;
         user.updatedAt = new Date().toISOString();
