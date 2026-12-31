@@ -285,6 +285,22 @@ export interface WalletTransactionEntity {
   createdAt: string;
 }
 
+export interface WithdrawalRequestEntity {
+  id: string;
+  userId: string;
+  memberCode: string;
+  amount: number;
+  payoutMethod: string;
+  payoutAddress: string;
+  memberNote: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string | null;
+  reviewedByAdminId: string | null;
+  reviewedAt: string | null;
+  walletTransactionId: string;
+  createdAt: string;
+}
+
 export type NotificationType =
   | 'registration'
   | 'new_referral'
@@ -299,7 +315,10 @@ export type NotificationType =
   | 'rank_achieved'
   | 'tokens_received'
   | 'id_upgraded'
-  | 'support_reply';
+  | 'support_reply'
+  | 'withdrawal_request'
+  | 'withdrawal_approved'
+  | 'withdrawal_rejected';
 
 export interface NotificationEntity {
   id: string;
@@ -422,6 +441,7 @@ export interface DatabaseState {
   tokens: TokenLedgerEntity[];
   wallets: WalletEntity[];
   walletTransactions: WalletTransactionEntity[];
+  withdrawalRequests: WithdrawalRequestEntity[];
   notifications: NotificationEntity[];
   admins: AdminEntity[];
   supportTickets: SupportTicketEntity[];
