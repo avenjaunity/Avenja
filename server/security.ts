@@ -13,6 +13,7 @@ export interface SessionPayload {
   email: string;
   name: string;
   memberCode?: string;
+  authenticatorVerified?: boolean;
   purpose?: 'authenticator_setup' | 'authenticator_verify';
   totpSecret?: string;
   exp: number;

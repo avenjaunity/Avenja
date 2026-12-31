@@ -75,6 +75,8 @@ function setSessionCookie(res: Response, token: string) {
   });
 }
 
+const authenticatorAttempts = new Map<string, { startedAt: number; count: number }>();
+
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const payload = verifySessionToken(extractBearer(req));
   if (!payload) {
@@ -92,6 +94,10 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
     const user = db.users.find((entry) => entry.id === payload.sub);
     if (!user || user.status === 'suspended') {
       res.status(401).json({ error: 'This account is unavailable. Please sign in again or contact support.' });
+      return;
+    }
+    if (payload.sub !== COMPANY_MASTER_USER_ID && (!user.termsAcceptedAt || !user.authenticatorSecretEncrypted || payload.authenticatorVerified !== true)) {
+      res.status(401).json({ error: 'Your session needs renewed account verification. Please sign in and complete the required security checks.' });
       return;
     }
   } else if (payload.sub !== 'env_super_admin') {
@@ -652,14 +658,24 @@ export function createApiRouter() {
       res.status(401).json({ error: 'This member account is unavailable.' });
       return;
     }
+    const attemptNow = Date.now();
+    const attempts = authenticatorAttempts.get(challenge.sub);
+    if (attempts && attemptNow - attempts.startedAt < 10 * 60 * 1000 && attempts.count >= 5) {
+      res.status(429).json({ error: 'Too many incorrect authenticator codes. Please wait 10 minutes and try again.' });
+      return;
+    }
     try {
       const secret = challenge.purpose === 'authenticator_setup'
         ? challenge.totpSecret || ''
         : user.authenticatorSecretEncrypted ? decryptAuthenticatorSecret(user.authenticatorSecretEncrypted) : '';
       if (!secret || !verifyAuthenticatorCode(secret, code)) {
+        const current = authenticatorAttempts.get(challenge.sub);
+        if (!current || attemptNow - current.startedAt >= 10 * 60 * 1000) authenticatorAttempts.set(challenge.sub, { startedAt: attemptNow, count: 1 });
+        else current.count += 1;
         res.status(401).json({ error: 'Invalid authenticator code. Check your app and try again.' });
         return;
       }
+      authenticatorAttempts.delete(challenge.sub);
       if (challenge.purpose === 'authenticator_setup') {
         await withTransaction((draft) => {
           const current = draft.users.find((entry) => entry.id === challenge.sub);
@@ -668,7 +684,7 @@ export function createApiRouter() {
           current.authenticatorSecretEncrypted = encryptAuthenticatorSecret(secret);
         });
       }
-      const token = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode });
+      const token = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode, authenticatorVerified: true });
       setSessionCookie(res, token);
       const refreshed = readDb().users.find((entry) => entry.id === user.id) || user;
       res.json({ token, user: stripUser(refreshed) });
