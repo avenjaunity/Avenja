@@ -98,7 +98,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onRegister }: 
               onChange={(e) => setAcceptedTerms(e.target.checked)}
               className="h-4 w-4 accent-emerald-500"
             />
-            I accept the <a href="#terms" className="font-semibold text-emerald-400 underline underline-offset-2">Terms &amp; Conditions</a>
+            I accept the <span className="font-semibold text-emerald-400">Terms &amp; Conditions</span>
           </label>
           <a
             href={supportEmail ? `mailto:${encodeURIComponent(supportEmail)}?subject=${encodeURIComponent('Avenja member password assistance')}` : '#contact'}
