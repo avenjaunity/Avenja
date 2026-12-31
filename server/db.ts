@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { MongoClient, type Collection } from 'mongodb';
 import path from 'node:path';
 import type { DatabaseState, PackageEntity, SettingsEntity } from './types.ts';
 
@@ -135,10 +136,52 @@ function saveToDisk(state: DatabaseState) {
   fs.renameSync(DB_TMP_FILE, DB_FILE);
 }
 
-let memoryState: DatabaseState = loadFromDisk();
+let memoryState: DatabaseState | null = null;
+let mongoClient: MongoClient | null = null;
+let stateCollection: Collection<DatabaseState & { _id: string }> | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
 
+/**
+ * Connect once at process startup. If the collection is empty, import the existing
+ * local ledger (if present) before creating a fresh default state. This avoids
+ * silently discarding demo data during the first MongoDB deployment.
+ */
+export async function initializeDatabase(): Promise<void> {
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) throw new Error('MONGODB_URI is required; refusing to start without persistent storage.');
+
+  mongoClient = new MongoClient(uri, {
+    maxPoolSize: 10, // One small Render web-service instance; allow modest request concurrency.
+    minPoolSize: 0, // Avoid idle connections on the low-traffic demo/early-production workload.
+    serverSelectionTimeoutMS: 10000, // Fail startup clearly if Atlas is unreachable.
+    connectTimeoutMS: 10000,
+  });
+  await mongoClient.connect();
+
+  const dbName = process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity';
+  stateCollection = mongoClient.db(dbName).collection<DatabaseState & { _id: string }>('app_state');
+  await stateCollection.createIndex({ _id: 1 }, { unique: true });
+
+  const stored = await stateCollection.findOne({ _id: 'global' });
+  if (stored) {
+    const { _id: _ignored, ...state } = stored;
+    memoryState = state as DatabaseState;
+    console.log('[DB] Connected to MongoDB; existing application state loaded.');
+    return;
+  }
+
+  const initialState = loadFromDisk();
+  await stateCollection.insertOne({ ...initialState, _id: 'global' });
+  memoryState = initialState;
+  console.log('[DB] Connected to MongoDB; initial state imported from local storage or defaults.');
+}
+
+export function getStorageMode(): 'mongodb' | 'uninitialized' {
+  return stateCollection && memoryState ? 'mongodb' : 'uninitialized';
+}
+
 export function readDb(): DatabaseState {
+  if (!memoryState || !stateCollection) throw new Error('Database has not been initialized.');
   return memoryState;
 }
 
@@ -151,7 +194,8 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
     const snapshot = structuredClone(memoryState);
     try {
       const result = await fn(snapshot);
-      saveToDisk(snapshot);
+      if (!stateCollection) throw new Error('MongoDB is not initialized.');
+      await stateCollection.replaceOne({ _id: 'global' }, { ...snapshot, _id: 'global' }, { upsert: true });
       memoryState = snapshot;
       return result;
     } catch (err) {

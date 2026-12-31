@@ -3,8 +3,10 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createApiRouter } from './server/routes.ts';
+import { initializeDatabase, getStorageMode } from './server/db.ts';
 
 async function startServer() {
+  await initializeDatabase();
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
@@ -21,7 +23,7 @@ async function startServer() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'avenjaunity-api' });
+    res.json({ status: 'ok', service: 'avenjaunity-api', storage: getStorageMode() });
   });
 
   // Mount REST API
