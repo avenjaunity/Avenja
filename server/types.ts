@@ -437,6 +437,7 @@ export interface AuthenticatorFactorEntity {
 }
 
 
+export interface DatabaseState {
   version: number;
   counters: {
     memberSeq: number;
