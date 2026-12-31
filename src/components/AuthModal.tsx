@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { X, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser, PackageItem } from '../types.ts';
-import { formatUsdPrecise } from '../lib/format.ts';
 import { Logo } from './Logo.tsx';
 
 export type AuthMode = 'login' | 'register' | 'admin';
