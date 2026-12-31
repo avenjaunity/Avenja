@@ -190,6 +190,11 @@ export function AuthModal({
         </div>
 
         <div className="p-6">
+          {error && (
+            <div role="alert" aria-live="polite" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+              {error}
+            </div>
+          )}
           {/* Interactive mode switcher */}
           {mode === 'login' && (
             <form onSubmit={handleMemberLogin} className="space-y-4">
