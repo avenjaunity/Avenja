@@ -698,6 +698,84 @@ export function createApiRouter() {
     }
   });
 
+  router.get('/auth/security/status', requireAuth, (req, res) => {
+    const db = readDb();
+    const session = req.session!;
+    const enabled = session.role === 'member'
+      ? Boolean(db.users.find((u) => u.id === session.sub)?.authenticatorSecretEncrypted)
+      : Boolean(db.authenticatorFactors.find((factor) => factor.accountId === session.sub && factor.role === session.role));
+    res.json({ enabled, role: session.role, accountId: session.sub, method: 'totp' });
+  });
+
+  router.post('/auth/security/setup', requireAuth, async (req, res) => {
+    try {
+      const session = req.session!;
+      const db = readDb();
+      const existing = session.role === 'member'
+        ? db.users.find((u) => u.id === session.sub)?.authenticatorSecretEncrypted
+        : db.authenticatorFactors.find((factor) => factor.accountId === session.sub && factor.role === session.role)?.secretEncrypted;
+      if (existing) {
+        res.status(409).json({ error: 'Authenticator is already linked. No existing security setting was changed.' });
+        return;
+      }
+      const secret = generateAuthenticatorSecret();
+      const challengeToken = signSessionToken({
+        sub: session.sub, role: session.role, email: session.email, name: session.name,
+        memberCode: session.memberCode, purpose: 'security_setup', totpSecret: secret,
+      }, 10 * 60 * 1000);
+      const otpAuthUrl = `otpauth://totp/AVENJAUNITY:${encodeURIComponent(session.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`;
+      const authenticatorQrCode = await QRCode.toDataURL(otpAuthUrl, { width: 240, margin: 1 });
+      res.json({ challengeToken, authenticatorQrCode, authenticatorSecret: secret, expiresInSeconds: 600 });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to start authenticator setup.' });
+    }
+  });
+
+  router.post('/auth/security/confirm', requireAuth, async (req, res) => {
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+    const code = sanitizeString(req.body?.code, 6);
+    const challenge = verifySessionToken(challengeToken);
+    const session = req.session!;
+    if (!challenge || challenge.purpose !== 'security_setup' || challenge.sub !== session.sub || challenge.role !== session.role || !challenge.totpSecret) {
+      res.status(401).json({ error: 'Security setup expired or does not match this account. Start again.' });
+      return;
+    }
+    const attemptKey = `security:${session.sub}`;
+    const now = Date.now();
+    const attempts = authenticatorAttempts.get(attemptKey);
+    if (attempts && now - attempts.startedAt < 10 * 60 * 1000 && attempts.count >= 5) {
+      res.status(429).json({ error: 'Too many incorrect codes. Please wait 10 minutes and try again.' });
+      return;
+    }
+    if (!verifyAuthenticatorCode(challenge.totpSecret, code)) {
+      if (!attempts || now - attempts.startedAt >= 10 * 60 * 1000) authenticatorAttempts.set(attemptKey, { startedAt: now, count: 1 });
+      else attempts.count += 1;
+      res.status(401).json({ error: 'Invalid code. Check the authenticator app and try again.' });
+      return;
+    }
+    try {
+      await withTransaction((draft) => {
+        if (session.role === 'member') {
+          const user = draft.users.find((u) => u.id === session.sub);
+          if (!user) throw new Error('Account not found.');
+          if (user.authenticatorSecretEncrypted) throw new Error('Authenticator is already linked. Existing security settings were preserved.');
+          user.authenticatorSecretEncrypted = encryptAuthenticatorSecret(challenge.totpSecret!);
+        } else {
+          const existing = draft.authenticatorFactors.find((factor) => factor.accountId === session.sub && factor.role === session.role);
+          if (existing) throw new Error('Authenticator is already linked. Existing security settings were preserved.');
+          draft.authenticatorFactors.push({
+            accountId: session.sub, role: session.role as 'super_admin' | 'finance_admin' | 'support_admin',
+            secretEncrypted: encryptAuthenticatorSecret(challenge.totpSecret!), enabledAt: new Date().toISOString(),
+          });
+        }
+      });
+      authenticatorAttempts.delete(attemptKey);
+      res.json({ ok: true, enabled: true, message: 'Authenticator linked successfully.' });
+    } catch (err) {
+      res.status(409).json({ error: err instanceof Error ? err.message : 'Unable to save authenticator.' });
+    }
+  });
+
   router.post('/auth/logout', (_req, res) => {
     res.clearCookie('avenja_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
     res.json({ ok: true });
