@@ -6,7 +6,7 @@ import { apiFetch } from '../lib/api.ts';
 import { Logo } from './Logo.tsx';
 import { MemberLoginPanel } from './MemberLoginPanel.tsx';
 import type { AuthMode } from './AuthModal.tsx';
-import type { MemberUser } from '../types.ts';
+import type { AdminUser, MemberUser } from '../types.ts';
 
 interface LandingPageProps {
   data: PublicBootstrap;
@@ -14,6 +14,7 @@ interface LandingPageProps {
   onGoToPortal: () => void;
   authenticatedLabel: string | null;
   onMemberAuthenticated: (user: MemberUser, token: string) => void;
+  onAdminAuthenticated: (admin: AdminUser) => void;
 }
 
 const HERO_IMG = '/src/assets/images/hero_avenja_architecture_1798533809507.jpg';
@@ -26,6 +27,7 @@ export function LandingPage({
   onGoToPortal,
   authenticatedLabel,
   onMemberAuthenticated,
+  onAdminAuthenticated,
 }: LandingPageProps) {
   const { packages, settings } = data;
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -155,6 +157,7 @@ export function LandingPage({
               <MemberLoginPanel
                 supportEmail={settings.supportEmail}
                 onAuthenticated={onMemberAuthenticated}
+                onAdminAuthenticated={onAdminAuthenticated}
                 onRegister={() => onOpenAuth('register')}
               />
             )}
