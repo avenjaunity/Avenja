@@ -115,6 +115,7 @@ function loadFromDisk(): DatabaseState {
     return {
       ...defaults,
       ...parsed,
+      authenticatorFactors: Array.isArray(parsed.authenticatorFactors) ? parsed.authenticatorFactors : [],
       counters: { ...defaults.counters, ...(parsed.counters || {}) },
       settings: { ...defaults.settings, ...(parsed.settings || {}) },
       packages: Array.isArray(parsed.packages) && parsed.packages.length > 0 ? parsed.packages : defaults.packages,
@@ -172,7 +173,8 @@ export async function initializeDatabase(): Promise<void> {
     if (_revision === undefined) {
       await collection.updateOne({ _id: 'global', _revision: { $exists: false } }, { $set: { _revision: stateRevision } });
     }
-    memoryState = { ...state, withdrawalRequests: Array.isArray(state.withdrawalRequests) ? state.withdrawalRequests : [] } as DatabaseState;
+    memoryState = { ...state, withdrawalRequests: Array.isArray(state.withdrawalRequests) ? state.withdrawalRequests : [],
+      authenticatorFactors: Array.isArray(state.authenticatorFactors) ? state.authenticatorFactors : [] } as DatabaseState;
     console.log('[DB] Connected to MongoDB; existing application state loaded.');
     return;
   }
