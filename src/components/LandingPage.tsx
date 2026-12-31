@@ -4,13 +4,16 @@ import type { PublicBootstrap } from '../types.ts';
 import { formatNumber, formatUsd, formatUsdPrecise } from '../lib/format.ts';
 import { apiFetch } from '../lib/api.ts';
 import { Logo } from './Logo.tsx';
+import { MemberLoginPanel } from './MemberLoginPanel.tsx';
 import type { AuthMode } from './AuthModal.tsx';
+import type { MemberUser } from '../types.ts';
 
 interface LandingPageProps {
   data: PublicBootstrap;
   onOpenAuth: (mode: AuthMode) => void;
   onGoToPortal: () => void;
   authenticatedLabel: string | null;
+  onMemberAuthenticated: (user: MemberUser, token: string) => void;
 }
 
 const HERO_IMG = '/src/assets/images/hero_avenja_architecture_1798533809507.jpg';
@@ -22,6 +25,7 @@ export function LandingPage({
   onOpenAuth,
   onGoToPortal,
   authenticatedLabel,
+  onMemberAuthenticated,
 }: LandingPageProps) {
   const { packages, settings } = data;
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -81,15 +85,17 @@ export function LandingPage({
             <a href="#rewards" className="whitespace-nowrap shrink-0 transition hover:text-white">Rewards</a>
           </nav>
 
-          {/* Zone 3: 1 primary action */}
+          {/* Member sign-in is always available in the hero panel. */}
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => (authenticatedLabel ? onGoToPortal() : onOpenAuth('login'))}
-              className="hidden whitespace-nowrap shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 md:inline-flex"
-            >
-              {authenticatedLabel || 'Member Login'}
-            </button>
+            {authenticatedLabel && (
+              <button
+                type="button"
+                onClick={onGoToPortal}
+                className="hidden whitespace-nowrap rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 md:inline-flex"
+              >
+                {authenticatedLabel}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMobileMenu((v) => !v)}
@@ -176,14 +182,21 @@ export function LandingPage({
             </div>
           </div>
 
-          <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0B172A] lg:col-span-6">
-            <img
-              src={HERO_IMG}
-              alt="AVENJAUNITY modern financial headquarters at twilight"
-              referrerPolicy="no-referrer"
-              className="h-[320px] w-full object-cover lg:h-full"
-            />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07101F]/70 via-transparent to-transparent" />
+          <div className="flex items-center lg:col-span-6">
+            {authenticatedLabel ? (
+              <div className="w-full rounded-2xl border border-white/10 bg-[#0B172A] p-8 text-center shadow-2xl">
+                <p className="text-sm text-slate-300">You are signed in.</p>
+                <button type="button" onClick={onGoToPortal} className="mt-4 rounded-lg bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-500">
+                  {authenticatedLabel}
+                </button>
+              </div>
+            ) : (
+              <MemberLoginPanel
+                supportEmail={settings.supportEmail}
+                onAuthenticated={onMemberAuthenticated}
+                onRegister={() => onOpenAuth('register')}
+              />
+            )}
           </div>
         </div>
 
