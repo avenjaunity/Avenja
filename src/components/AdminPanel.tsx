@@ -1262,7 +1262,7 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
                       <td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td>
                       <td className="px-4 py-3 text-right font-mono">{w.availableBalanceAtRequest != null ? formatUsdPrecise(w.availableBalanceAtRequest) : '—'}</td>
                       <td className="px-4 py-3">{w.payoutMethod}</td>
-                      <td className="px-4 py-3 max-w-[240px] break-all">{w.payoutAddress}</td>
+                      <td className="px-4 py-3 max-w-[240px] break-all"><div>{w.payoutAddress}</div>{w.walletQrImageDataUrl && <a href={w.walletQrImageDataUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-blue-700 underline">View wallet QR screenshot</a>}</td>
                       <td className="px-4 py-3 font-semibold">{w.status}</td>
                       <td className="px-4 py-3">{w.memberNote || '—'}{w.adminNote && <div className="mt-1 text-slate-500">Admin: {w.adminNote}</div>}</td>
                       <td className="px-4 py-3">
