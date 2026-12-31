@@ -161,6 +161,12 @@ export default function App() {
           setView('dashboard');
           loadBootstrap();
         }}
+        onAdminAuthenticated={(admin) => {
+          setAdminUser(admin);
+          setMemberUser(null);
+          setView('admin');
+          loadBootstrap();
+        }}
       />
 
     </>
