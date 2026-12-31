@@ -119,6 +119,7 @@ export default function App() {
         initialReferralCode={initialRefCode}
         packages={bootstrap.packages}
         adminSetupRequired={bootstrap.adminSetupRequired}
+        supportEmail={bootstrap.settings.supportEmail}
         onClose={() => {
           setAuthOpen(false);
           if (window.location.pathname !== '/') window.history.replaceState({}, '', '/');
