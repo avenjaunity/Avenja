@@ -65,6 +65,7 @@ export interface MemberUser {
   fullName: string;
   mobile: string;
   email: string;
+  walletAddress?: string;
   sponsorUserId: string | null;
   sponsorMemberCode: string | null;
   sponsorIdCode: string | null;
