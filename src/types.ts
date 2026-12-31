@@ -187,6 +187,22 @@ export interface WalletRecord {
   totalDebited: number;
 }
 
+export interface WithdrawalRecord {
+  id: string;
+  userId: string;
+  memberCode: string;
+  amount: number;
+  payoutMethod: string;
+  payoutAddress: string;
+  memberNote: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote: string | null;
+  reviewedByAdminId: string | null;
+  reviewedAt: string | null;
+  walletTransactionId: string;
+  createdAt: string;
+}
+
 export interface WalletTransaction {
   id: string;
   transactionId: string;
@@ -330,6 +346,7 @@ export interface MemberDashboardData {
   }>;
   payments: PaymentRecord[];
   walletTransactions: WalletTransaction[];
+  withdrawalRequests: WithdrawalRecord[];
   notifications: NotificationItem[];
   supportTickets: SupportTicket[];
   earningsChart: Array<{ period: string; roi: number; direct: number; level: number }>;
@@ -447,6 +464,7 @@ export interface AdminDashboardData {
   }>;
   wallets: WalletRecord[];
   walletTransactions: WalletTransaction[];
+  withdrawalRequests: WithdrawalRecord[];
   notifications: NotificationItem[];
   supportTickets: SupportTicket[];
   contactInquiries: Array<{
