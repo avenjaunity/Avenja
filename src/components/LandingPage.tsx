@@ -670,14 +670,7 @@ export function LandingPage({
             <button type="button" onClick={() => onOpenAuth('register')} className="hover:text-white">
               Register
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenAuth('admin')}
-              className="inline-flex items-center gap-1.5 text-[#E0BF6A] hover:text-white"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Super Admin
-            </button>
+
           </div>
         </div>
         <div className="border-t border-white/10 py-4 text-center text-xs text-slate-500">
