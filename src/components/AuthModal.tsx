@@ -3,6 +3,7 @@ import { X, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser, PackageItem } from '../types.ts';
 import { Logo } from './Logo.tsx';
+import { AuthenticatorChallenge } from './AuthenticatorChallenge.tsx';
 
 export type AuthMode = 'login' | 'register' | 'admin';
 
@@ -35,6 +36,9 @@ export function AuthModal({
   const [showAdminConfirmPass, setShowAdminConfirmPass] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<{ token: string; email: string; qrCode?: string; secret?: string; openBuyFlow: boolean } | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsRequired, setTermsRequired] = useState(false);
 
   // Registration state
   const [fullName, setFullName] = useState('');
@@ -86,10 +90,16 @@ export function AuthModal({
     setError(null);
     setBusy(true);
     try {
-      const res = await apiFetch<{ token: string; user?: MemberUser; admin?: AdminUser }>('/api/auth/login', {
+      const res = await apiFetch<{ token?: string; user?: MemberUser; admin?: AdminUser; requiresAuthenticator?: boolean; requiresAuthenticatorSetup?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        body: JSON.stringify({ email: loginEmail, password: loginPassword, acceptedTerms }),
       });
+      if (res.requiresAuthenticator || res.requiresAuthenticatorSetup) {
+        if (!res.challengeToken) throw new Error('Authenticator challenge is missing. Please try again.');
+        setChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret, openBuyFlow: false });
+        return;
+      }
+      if (!res.token) throw new Error('The server returned an invalid sign-in response.');
       setAuthToken(res.token);
       if (res.admin) {
         onAdminAuthenticated(res.admin, res.token);
@@ -100,7 +110,8 @@ export function AuthModal({
         throw new Error('The server returned an invalid sign-in response.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign in failed.');
+      if (err instanceof Error && err.message.includes('accept the Terms & Conditions')) setTermsRequired(true);
+      else setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
       setBusy(false);
     }
@@ -115,7 +126,7 @@ export function AuthModal({
     }
     setBusy(true);
     try {
-      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/register', {
+      const res = await apiFetch<{ token?: string; user: MemberUser; requiresAuthenticatorSetup?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
           fullName,
@@ -127,8 +138,8 @@ export function AuthModal({
           packageId,
         }),
       });
-      setAuthToken(res.token);
-      onMemberAuthenticated(res.user, res.token, true);
+      if (!res.challengeToken) throw new Error('Authenticator setup could not be started. Please try again.');
+      setChallenge({ token: res.challengeToken, email, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret, openBuyFlow: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
@@ -172,6 +183,8 @@ export function AuthModal({
       setBusy(false);
     }
   }
+
+  if (challenge) return <AuthenticatorChallenge challengeToken={challenge.token} email={challenge.email} qrCode={challenge.qrCode} secret={challenge.secret} onAuthenticated={(user, token) => onMemberAuthenticated(user, token, challenge.openBuyFlow)} />;
 
   return (
     <main className="min-h-screen w-full bg-[#07101F] px-0 py-0">
@@ -234,6 +247,7 @@ export function AuthModal({
                   </button>
                 </div>
               </div>
+              {termsRequired && <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" required checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} /> I accept the Terms &amp; Conditions</label>}
               <div className="flex justify-end">
                 <a
                   href={supportEmail ? `mailto:${encodeURIComponent(supportEmail)}?subject=${encodeURIComponent('Avenja member password reset request')}` : '#contact'}

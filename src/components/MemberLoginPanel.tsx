@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser } from '../types.ts';
+import { AuthenticatorChallenge } from './AuthenticatorChallenge.tsx';
 
 interface MemberLoginPanelProps {
   supportEmail: string;
@@ -16,6 +17,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
   const [showPassword, setShowPassword] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsRequired, setTermsRequired] = useState(false);
+  const [challenge, setChallenge] = useState<{ token: string; qrCode?: string; secret?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,13 +27,23 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
     setBusy(true);
     try {
       const res = await apiFetch<{
-        token: string;
+        token?: string;
         user?: MemberUser;
         admin?: AdminUser;
+        requiresAuthenticator?: boolean;
+        requiresAuthenticatorSetup?: boolean;
+        challengeToken?: string;
+        authenticatorQrCode?: string;
+        authenticatorSecret?: string;
       }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms }),
       });
+      if (res.requiresAuthenticator || res.requiresAuthenticatorSetup) {
+        if (!res.challengeToken) throw new Error('Authenticator challenge is missing. Please try again.');
+        setChallenge({ token: res.challengeToken, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
+        return;
+      }
       if (!res.token) throw new Error('Sign in response did not include a session token.');
       setAuthToken(res.token);
       if (res.admin) {
@@ -53,6 +65,8 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
       setBusy(false);
     }
   }
+
+  if (challenge) return <AuthenticatorChallenge challengeToken={challenge.token} email={loginId.trim()} qrCode={challenge.qrCode} secret={challenge.secret} onAuthenticated={onAuthenticated} />;
 
   return (
     <div className="mx-auto w-full max-w-xl rounded-2xl border border-white/10 bg-[#0B172A] p-6 shadow-2xl sm:p-8">
