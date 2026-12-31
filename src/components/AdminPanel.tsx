@@ -1265,10 +1265,10 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
                       <td className="px-4 py-3 font-semibold">{w.status}</td>
                       <td className="px-4 py-3">{w.memberNote || '—'}{w.adminNote && <div className="mt-1 text-slate-500">Admin: {w.adminNote}</div>}</td>
                       <td className="px-4 py-3">
-                        {w.status === 'pending' ? <div className="flex gap-2">
+                        {w.status === 'pending' && (admin.role === 'super_admin' || admin.role === 'finance_admin') ? <div className="flex gap-2">
                           <button type="button" onClick={() => handleApproveWithdrawal(w.id)} className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white">Approve</button>
                           <button type="button" onClick={() => { setWithdrawRejectId(w.id); setWithdrawRejectReason(''); }} className="rounded bg-red-600 px-3 py-1.5 font-semibold text-white">Reject</button>
-                        </div> : <span className="text-slate-500">Reviewed</span>}
+                        </div> : w.status === 'pending' ? <span className="text-amber-700">Finance review required</span> : <span className="text-slate-500">Reviewed</span>}
                       </td>
                     </tr>
                   ))}</tbody>
