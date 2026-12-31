@@ -160,7 +160,6 @@ export async function initializeDatabase(): Promise<void> {
 
   const dbName = process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity';
   stateCollection = mongoClient.db(dbName).collection<DatabaseState & { _id: string }>('app_state');
-  await stateCollection.createIndex({ _id: 1 }, { unique: true });
 
   const stored = await stateCollection.findOne({ _id: 'global' });
   if (stored) {
