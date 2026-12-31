@@ -86,12 +86,19 @@ export function AuthModal({
     setError(null);
     setBusy(true);
     try {
-      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/login', {
+      const res = await apiFetch<{ token: string; user?: MemberUser; admin?: AdminUser }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
       setAuthToken(res.token);
-      onMemberAuthenticated(res.user, res.token, false);
+      if (res.admin) {
+        onAdminAuthenticated(res.admin, res.token);
+      } else if (res.user) {
+        onMemberAuthenticated(res.user, res.token, false);
+      } else {
+        setAuthToken(null);
+        throw new Error('The server returned an invalid sign-in response.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {

@@ -66,7 +66,13 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
     return;
   }
   const db = readDb();
-  if (payload.role === 'member') {
+  if (payload.sub === 'env_company_master') {
+    const masterEmail = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
+    if (!isCompanyMasterConfigured() || payload.role !== 'super_admin' || payload.email !== masterEmail) {
+      res.status(401).json({ error: 'Company Master credentials are no longer valid. Please sign in again.' });
+      return;
+    }
+  } else if (payload.role === 'member') {
     const user = db.users.find((entry) => entry.id === payload.sub);
     if (!user || user.status === 'suspended') {
       res.status(401).json({ error: 'This account is unavailable. Please sign in again or contact support.' });
@@ -135,6 +141,104 @@ function publicSettings(db: DatabaseState) {
   };
 }
 
+function isCompanyMasterConfigured(): boolean {
+  const email = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
+  const password = process.env.COMPANY_MASTER_PASSWORD || '';
+  return isValidEmail(email) && password.length >= 12;
+}
+
+const COMPANY_MASTER_USER_ID = 'company_master_root';
+const COMPANY_MASTER_MEMBER_CODE = 'AVJ100000';
+const COMPANY_MASTER_ID_CODE = 'AVJ100000-01';
+
+function ensureCompanyMasterRoot(draft: DatabaseState): UserIdEntity {
+  const existingUser = draft.users.find((user) => user.id === COMPANY_MASTER_USER_ID || user.memberCode === COMPANY_MASTER_MEMBER_CODE);
+  const existingNode = draft.userIds.find((node) => node.idCode === COMPANY_MASTER_ID_CODE);
+  if (existingUser || existingNode) {
+    if (!existingUser || !existingNode || existingNode.userId !== COMPANY_MASTER_USER_ID || existingUser.id !== COMPANY_MASTER_USER_ID) {
+      throw new Error('Company Master root ID No. 1 conflicts with existing records. No records were changed; manual review is required.');
+    }
+    return existingNode;
+  }
+
+  const email = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
+  const pkg = draft.packages.find((item) => item.id === 'pkg_starter') || draft.packages[0];
+  if (!pkg) throw new Error('Cannot create Company Master root: no membership package exists.');
+
+  const now = new Date().toISOString();
+  const disabledCredential = hashPassword(generateId('disabled_master_login'));
+  const user: DatabaseState['users'][number] = {
+    id: COMPANY_MASTER_USER_ID,
+    memberCode: COMPANY_MASTER_MEMBER_CODE,
+    referralNumber: COMPANY_MASTER_MEMBER_CODE,
+    fullName: 'AVENJAUNITY Company Master',
+    mobile: '',
+    email,
+    passwordHash: disabledCredential.hash,
+    passwordSalt: disabledCredential.salt,
+    sponsorUserId: null,
+    sponsorMemberCode: null,
+    sponsorIdCode: null,
+    role: 'member',
+    status: 'active',
+    createdAt: now,
+    updatedAt: now,
+  };
+  draft.users.push(user);
+
+  const root: UserIdEntity = {
+    id: 'company_master_root_id',
+    idCode: COMPANY_MASTER_ID_CODE,
+    sequence: 1,
+    userId: COMPANY_MASTER_USER_ID,
+    memberCode: COMPANY_MASTER_MEMBER_CODE,
+    memberName: 'AVENJAUNITY Company Master',
+    packageId: pkg.id,
+    packageName: 'Company Master Root',
+    investmentAmount: 0,
+    parentIdCode: null,
+    parentUserId: null,
+    sponsorIdCode: null,
+    sponsorUserId: null,
+    positionIndex: 1,
+    activationStatus: 'active',
+    activatedAt: now,
+    cycleNumber: 1,
+    investorCapMultiplier: draft.settings.investorCapMultiplier,
+    participantCapMultiplier: draft.settings.participantCapMultiplier,
+    investorCapAmount: 0,
+    participantCapAmount: 0,
+    isBusinessParticipant: false,
+    activeCapAmount: 0,
+    totalRoiPaid: 0,
+    totalCommissionPaidTowardsCap: 0,
+    totalPaidTowardsCap: 0,
+    remainingCap: 0,
+    capReached: true,
+    directBusinessVolume: 0,
+    teamBusinessVolume: 0,
+    qualifyingNewBusiness: 0,
+    unlockedLevels: [],
+    lastRoiPeriod: null,
+    upgradeHistory: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  draft.userIds.push(root);
+  draft.genealogy.push({
+    id: 'company_master_root_genealogy',
+    nodeIdCode: COMPANY_MASTER_ID_CODE,
+    userId: COMPANY_MASTER_USER_ID,
+    parentIdCode: null,
+    sponsorIdCode: null,
+    depth: 0,
+    path: [],
+    createdAt: now,
+  });
+  ensureWallet(draft, COMPANY_MASTER_USER_ID, COMPANY_MASTER_MEMBER_CODE);
+  return root;
+}
+
 export function createApiRouter() {
   const router = express.Router();
 
@@ -150,7 +254,7 @@ export function createApiRouter() {
         totalRanks: db.settings.ranks.length,
         totalPackages: db.packages.filter((p) => p.active).length,
       },
-      adminSetupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
+      adminSetupRequired: db.admins.length === 0 && !isEnvAdminConfigured() && !isCompanyMasterConfigured(),
       storageMode: getStorageMode(),
     });
   });
@@ -257,6 +361,7 @@ export function createApiRouter() {
       }
 
       const result = await withTransaction((draft) => {
+        const companyRoot = isCompanyMasterConfigured() ? ensureCompanyMasterRoot(draft) : null;
         if (draft.users.some((u) => u.email.toLowerCase() === email)) {
           throw new Error('An account with this email address already exists.');
         }
@@ -288,9 +393,10 @@ export function createApiRouter() {
             sponsorMemberCode = matchedUser.memberCode;
             sponsorIdCode = firstNode ? firstNode.idCode : null;
           }
-        } else if (draft.users.length > 0) {
-          // Optional: if not the very first company/root account and no sponsor provided, leave unassigned at root
-          // (or user explicitly registers under company root). Missing uplines trigger Flash transparently!
+        } else if (companyRoot) {
+          sponsorUserId = COMPANY_MASTER_USER_ID;
+          sponsorMemberCode = COMPANY_MASTER_MEMBER_CODE;
+          sponsorIdCode = companyRoot.idCode;
         }
 
         const memberCode = nextMemberCode(draft);
@@ -440,13 +546,47 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/login', (req, res) => {
+  router.post('/auth/login', async (req, res) => {
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
       return;
+    }
+
+    if (isCompanyMasterConfigured()) {
+      const masterEmail = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
+      const masterPassword = process.env.COMPANY_MASTER_PASSWORD || '';
+      if (email === masterEmail) {
+        const candidate = hashPassword(masterPassword);
+        if (verifyPassword(password, candidate.hash, candidate.salt)) {
+          try {
+            await withTransaction((draft) => { ensureCompanyMasterRoot(draft); });
+          } catch (err) {
+            res.status(503).json({ error: err instanceof Error ? err.message : 'Company Master root setup failed.' });
+            return;
+          }
+          const token = signSessionToken({
+            sub: 'env_company_master',
+            role: 'super_admin',
+            email: masterEmail,
+            name: 'AVENJAUNITY Company Master',
+            memberCode: COMPANY_MASTER_MEMBER_CODE,
+          });
+          res.json({
+            token,
+            admin: {
+              id: 'env_company_master',
+              email: masterEmail,
+              fullName: 'AVENJAUNITY Company Master',
+              role: 'super_admin',
+              active: true,
+            },
+          });
+          return;
+        }
+      }
     }
 
     const db = readDb();
@@ -482,6 +622,19 @@ export function createApiRouter() {
       res.json({ role: 'member', user: stripUser(user) });
       return;
     }
+    if (req.session!.sub === 'env_company_master') {
+      res.json({
+        role: 'super_admin',
+        admin: {
+          id: 'env_company_master',
+          email: req.session!.email,
+          fullName: 'AVENJAUNITY Company Master',
+          role: 'super_admin',
+          active: true,
+        },
+      });
+      return;
+    }
     if (req.session!.sub === 'env_super_admin') {
       res.json({
         role: 'super_admin',
@@ -509,15 +662,15 @@ export function createApiRouter() {
     res.json({
       hasAdmin: db.admins.length > 0,
       envAdminConfigured: isEnvAdminConfigured(),
-      setupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
+      setupRequired: db.admins.length === 0 && !isEnvAdminConfigured() && !isCompanyMasterConfigured(),
     });
   });
 
   // First-run one-time Super Admin claim (locks permanently once claimed or when ADMIN_PASSWORD env var is set)
   router.post('/admin/setup', async (req, res) => {
     try {
-      if (isEnvAdminConfigured()) {
-        res.status(403).json({ error: 'Admin credentials are managed via environment variables.' });
+      if (isEnvAdminConfigured() || isCompanyMasterConfigured()) {
+        res.status(403).json({ error: 'Administrator credentials are managed via secure environment variables.' });
         return;
       }
       const fullName = sanitizeString(req.body?.fullName, 120) || 'Super Administrator';
@@ -1548,6 +1701,7 @@ export function createApiRouter() {
         return;
       }
       await withTransaction((draft) => {
+        if (req.params.id === COMPANY_MASTER_USER_ID) throw new Error('Company Master ID No. 1 is permanent and cannot be suspended or deactivated.');
         const user = draft.users.find((u) => u.id === req.params.id);
         if (!user) throw new Error('User not found.');
         user.status = status;
