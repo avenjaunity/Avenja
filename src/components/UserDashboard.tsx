@@ -71,6 +71,7 @@ interface UserDashboardProps {
   initialSection?: SectionId;
   onLogout: () => void;
   onGoHome: () => void;
+  onReturnToAdmin?: () => void;
 }
 
 const SIDEBAR_ITEMS: Array<{ id: SectionId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -92,7 +93,7 @@ const SIDEBAR_ITEMS: Array<{ id: SectionId; label: string; icon: React.Component
   { id: 'support', label: 'Support', icon: LifeBuoy },
 ];
 
-export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome }: UserDashboardProps) {
+export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome, onReturnToAdmin }: UserDashboardProps) {
   const [section, setSection] = useState<SectionId>(initialSection);
   const [data, setData] = useState<MemberDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -439,6 +440,11 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {onReturnToAdmin && (
+              <button type="button" onClick={onReturnToAdmin} className="rounded-lg bg-[#0B172A] px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700">
+                Return to Admin
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setNotifOpen((v) => !v)}
