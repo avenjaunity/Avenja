@@ -17,6 +17,7 @@ import {
   Menu,
   PlusSquare,
   Receipt,
+  Shield,
   TrendingUp,
   User,
   Users,
@@ -48,6 +49,7 @@ import {
 import { Logo } from './Logo.tsx';
 import { QrCodeDisplay } from './QrCodeDisplay.tsx';
 import { GenealogyTree } from './GenealogyTree.tsx';
+import { SecurityCenter } from './SecurityCenter.tsx';
 
 type SectionId =
   | 'dashboard'
@@ -66,7 +68,8 @@ type SectionId =
   | 'withdrawals'
   | 'payment-history'
   | 'transaction-history'
-  | 'support';
+  | 'support'
+  | 'security';
 
 interface UserDashboardProps {
   initialSection?: SectionId;
@@ -93,6 +96,7 @@ const SIDEBAR_ITEMS: Array<{ id: SectionId; label: string; icon: React.Component
   { id: 'payment-history', label: 'Payment History', icon: CreditCard },
   { id: 'transaction-history', label: 'Transaction History', icon: History },
   { id: 'support', label: 'Support', icon: LifeBuoy },
+  { id: 'security', label: 'Security', icon: Shield },
 ];
 
 export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome, onReturnToAdmin }: UserDashboardProps) {
@@ -1569,6 +1573,8 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
               </div>
             </div>
           )}
+
+          {section === 'security' && <SecurityCenter />}
 
           {/* 16. SUPPORT */}
           {section === 'support' && (
