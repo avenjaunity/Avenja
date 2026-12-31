@@ -128,6 +128,7 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawMethod, setWithdrawMethod] = useState('USDT BEP20');
   const [withdrawAddress, setWithdrawAddress] = useState('');
+  const [withdrawQrImage, setWithdrawQrImage] = useState('');
   const [withdrawNote, setWithdrawNote] = useState('');
   const [withdrawBusy, setWithdrawBusy] = useState(false);
 
@@ -145,6 +146,7 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
       setProfName(res.user.fullName);
       setProfMobile(res.user.mobile);
       setWithdrawAddress(res.user.walletAddress || '');
+      setWithdrawQrImage(res.user.walletQrImageDataUrl || '');
       if (res.myIds.length > 0 && !payTargetId) {
         const pending = res.myIds.find((i) => i.activationStatus === 'pending_payment');
         const chosen = pending || res.myIds[0];
@@ -279,7 +281,7 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
     try {
       await apiFetch('/api/member/wallet-address', {
         method: 'PUT',
-        body: JSON.stringify({ walletAddress: withdrawAddress.trim(), payoutMethod: withdrawMethod }),
+        body: JSON.stringify({ walletAddress: withdrawAddress.trim(), payoutMethod: withdrawMethod, walletQrImageDataUrl: withdrawQrImage }),
       });
       setBanner({ type: 'ok', text: 'Withdrawal wallet address saved securely to your member profile.' });
       await loadDashboard();
@@ -1399,8 +1401,22 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                     Your Saved Withdrawal Wallet Address
                     <input type="text" maxLength={240} value={withdrawAddress} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your USDT BEP20 receiving address (0x...)" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                   </label>
+                  <label className="text-xs font-semibold text-slate-600 md:col-span-2">
+                    Wallet QR Screenshot (required)
+                    <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (file.size > 1024 * 1024) { setBanner({ type: 'err', text: 'Screenshot must be 1 MB or smaller.' }); e.target.value = ''; return; }
+                      const reader = new FileReader();
+                      reader.onload = () => setWithdrawQrImage(typeof reader.result === 'string' ? reader.result : '');
+                      reader.onerror = () => setBanner({ type: 'err', text: 'Could not read screenshot. Please try again.' });
+                      reader.readAsDataURL(file);
+                    }} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    <span className="mt-1 block text-[11px] font-normal text-slate-500">Upload a clear screenshot of your receiving wallet QR code (PNG/JPG/WEBP, max 1 MB).</span>
+                  </label>
+                  {withdrawQrImage && <div className="md:col-span-2"><img src={withdrawQrImage} alt="Saved wallet QR screenshot preview" className="max-h-48 rounded-lg border border-slate-200 object-contain" /></div>}
                   <div className="md:col-span-2 flex flex-wrap items-center gap-3">
-                    <button type="button" disabled={withdrawBusy || !withdrawAddress.trim() || data.withdrawalRequests.some((w) => w.status === 'pending')} onClick={handleSaveWithdrawalAddress} className="rounded-lg border border-[#0B172A] px-4 py-2 text-xs font-semibold text-[#0B172A] disabled:opacity-50">
+                    <button type="button" disabled={withdrawBusy || !withdrawAddress.trim() || !withdrawQrImage || data.withdrawalRequests.some((w) => w.status === 'pending')} onClick={handleSaveWithdrawalAddress} className="rounded-lg border border-[#0B172A] px-4 py-2 text-xs font-semibold text-[#0B172A] disabled:opacity-50">
                       {withdrawBusy ? 'Saving...' : 'Save Wallet Address'}
                     </button>
                     <span className="text-xs text-slate-500">Save your address first. Withdrawal requests use this saved address.</span>
@@ -1410,7 +1426,7 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                     <input type="text" maxLength={300} value={withdrawNote} onChange={(e) => setWithdrawNote(e.target.value)} placeholder="Optional note for admin" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                   </label>
                   <div className="md:col-span-2">
-                    <button type="submit" disabled={withdrawBusy || !data.user.walletAddress || data.user.walletAddress !== withdrawAddress.trim() || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > data.wallet.availableBalance || data.withdrawalRequests.some((w) => w.status === 'pending')} className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="submit" disabled={withdrawBusy || !data.user.walletAddress || data.user.walletAddress !== withdrawAddress.trim() || !data.user.walletQrImageDataUrl || !withdrawQrImage || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > data.wallet.availableBalance || data.withdrawalRequests.some((w) => w.status === 'pending')} className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
                       {withdrawBusy ? 'Submitting...' : 'Submit Withdrawal Request'}
                     </button>
                     {data.withdrawalRequests.some((w) => w.status === 'pending') && <p className="mt-2 text-xs text-amber-700">Your existing withdrawal request is awaiting admin review.</p>}
