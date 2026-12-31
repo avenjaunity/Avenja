@@ -63,6 +63,7 @@ type AdminModule =
   | 'ranks'
   | 'tokens'
   | 'wallets'
+  | 'withdrawals'
   | 'transactions'
   | 'reports'
   | 'settings'
@@ -89,6 +90,7 @@ const ADMIN_NAV: Array<{ id: AdminModule; label: string; icon: React.ComponentTy
   { id: 'ranks', label: 'Rank Management', icon: Award },
   { id: 'tokens', label: 'Token Management', icon: Coins },
   { id: 'wallets', label: 'Wallet Management', icon: Wallet },
+  { id: 'withdrawals', label: 'Withdrawal Requests', icon: CreditCard },
   { id: 'transactions', label: 'Transactions', icon: History },
   { id: 'reports', label: 'Reports', icon: FileText },
   { id: 'settings', label: 'Website & Plan Settings', icon: Settings },
@@ -116,6 +118,9 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
   // Payment review
   const [rejectModalId, setRejectModalId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [withdrawRejectId, setWithdrawRejectId] = useState<string | null>(null);
+  const [withdrawRejectReason, setWithdrawRejectReason] = useState('');
+
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
   // ROI batch runner
@@ -232,6 +237,38 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
       await loadAdmin();
     } catch (err) {
       setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Rejection failed.' });
+    }
+  }
+
+  async function handleApproveWithdrawal(id: string) {
+    setBanner(null);
+    try {
+      await apiFetch(`/api/admin/withdrawals/${id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ note: 'Approved by administrator.' }),
+      });
+      setBanner({ type: 'ok', text: 'Withdrawal approved. Complete the actual payout to the member using the displayed destination details.' });
+      await loadAdmin();
+    } catch (err) {
+      setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Withdrawal approval failed.' });
+    }
+  }
+
+  async function handleRejectWithdrawal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!withdrawRejectId) return;
+    setBanner(null);
+    try {
+      await apiFetch(`/api/admin/withdrawals/${withdrawRejectId}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: withdrawRejectReason }),
+      });
+      setWithdrawRejectId(null);
+      setWithdrawRejectReason('');
+      setBanner({ type: 'ok', text: 'Withdrawal rejected and the reserved amount returned to the member wallet.' });
+      await loadAdmin();
+    } catch (err) {
+      setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Withdrawal rejection failed.' });
     }
   }
 
@@ -1208,6 +1245,38 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
             </div>
           )}
 
+          {/* MEMBER WITHDRAWAL REQUESTS */}
+          {mod === 'withdrawals' && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+                <h2 className="font-display text-base font-bold text-[#0B172A]">Member Withdrawal Requests ({data.withdrawalRequests.length})</h2>
+                <span className="text-xs text-slate-500">{data.withdrawalRequests.filter((w) => w.status === 'pending').length} pending review</span>
+              </div>
+              {data.withdrawalRequests.length === 0 ? <p className="p-6 text-sm text-slate-500">No withdrawal requests submitted.</p> : (
+                <table className="w-full min-w-[980px] text-left text-xs">
+                  <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Member</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3">Payout Method</th><th className="px-4 py-3">Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Member Note</th><th className="px-4 py-3">Action</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{data.withdrawalRequests.map((w) => (
+                    <tr key={w.id}>
+                      <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(w.createdAt)}</td>
+                      <td className="px-4 py-3 font-mono font-semibold">{w.memberCode}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td>
+                      <td className="px-4 py-3">{w.payoutMethod}</td>
+                      <td className="px-4 py-3 max-w-[240px] break-all">{w.payoutAddress}</td>
+                      <td className="px-4 py-3 font-semibold">{w.status}</td>
+                      <td className="px-4 py-3">{w.memberNote || '—'}{w.adminNote && <div className="mt-1 text-slate-500">Admin: {w.adminNote}</div>}</td>
+                      <td className="px-4 py-3">
+                        {w.status === 'pending' ? <div className="flex gap-2">
+                          <button type="button" onClick={() => handleApproveWithdrawal(w.id)} className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white">Approve</button>
+                          <button type="button" onClick={() => { setWithdrawRejectId(w.id); setWithdrawRejectReason(''); }} className="rounded bg-red-600 px-3 py-1.5 font-semibold text-white">Reject</button>
+                        </div> : <span className="text-slate-500">Reviewed</span>}
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              )}
+            </div>
+          )}
+
           {/* 16 & 17. TOKEN & WALLET MANAGEMENT */}
           {(mod === 'tokens' || mod === 'wallets') && (
             <div className="space-y-6">
@@ -1701,6 +1770,21 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
       </div>
 
       {/* Reject Payment Reason Modal */}
+      {withdrawRejectId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form onSubmit={handleRejectWithdrawal} className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="font-display text-lg font-bold text-[#0B172A]">Reject Withdrawal</h2>
+            <label className="mt-4 block text-xs font-semibold text-slate-600">Reason (required)
+              <textarea required maxLength={300} value={withdrawRejectReason} onChange={(e) => setWithdrawRejectReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-sm" rows={3} />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setWithdrawRejectId(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button>
+              <button type="submit" className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white">Confirm Rejection</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {rejectModalId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050B16]/70 p-4">
           <form onSubmit={handleRejectPayment} className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 space-y-4">
