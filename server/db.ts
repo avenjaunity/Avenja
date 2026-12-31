@@ -140,6 +140,7 @@ let memoryState: DatabaseState | null = null;
 let mongoClient: MongoClient | null = null;
 let stateCollection: Collection<DatabaseState & { _id: string }> | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
+let stateRevision = 0;
 
 /**
  * Connect once at process startup. If the collection is empty, import the existing
@@ -164,15 +165,23 @@ export async function initializeDatabase(): Promise<void> {
 
   const stored = await collection.findOne({ _id: 'global' });
   if (stored) {
-    const { _id: _ignored, ...state } = stored;
+    const { _id: _ignored, _revision, ...state } = stored as DatabaseState & { _id: string; _revision?: number };
+    stateRevision = Number.isSafeInteger(_revision) && (_revision as number) >= 0 ? (_revision as number) : 0;
+    if (_revision === undefined) {
+      await collection.updateOne({ _id: 'global', _revision: { $exists: false } }, { $set: { _revision: stateRevision } });
+    }
     memoryState = state as DatabaseState;
     console.log('[DB] Connected to MongoDB; existing application state loaded.');
     return;
   }
 
   const initialState = loadFromDisk();
-  await collection.updateOne({ _id: 'global' }, { $setOnInsert: initialState }, { upsert: true });
-  memoryState = initialState;
+  await collection.updateOne({ _id: 'global' }, { $setOnInsert: { ...initialState, _revision: 0 } }, { upsert: true });
+  const confirmed = await collection.findOne({ _id: 'global' });
+  if (!confirmed) throw new Error('MongoDB state initialization could not be confirmed.');
+  const { _id: _ignored, _revision, ...confirmedState } = confirmed as DatabaseState & { _id: string; _revision?: number };
+  stateRevision = Number.isSafeInteger(_revision) && (_revision as number) >= 0 ? (_revision as number) : 0;
+  memoryState = confirmedState as DatabaseState;
   console.log('[DB] Connected to MongoDB; initial state imported from local storage or defaults.');
 }
 
@@ -196,7 +205,15 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
       const result = await fn(snapshot);
       const collection = stateCollection;
       if (!collection) throw new Error('MongoDB is not initialized.');
-      await collection.updateOne({ _id: 'global' }, { $set: snapshot });
+      const expectedRevision = stateRevision;
+      const write = await collection.updateOne(
+        { _id: 'global', _revision: expectedRevision },
+        { $set: { ...snapshot, _revision: expectedRevision + 1 } },
+      );
+      if (write.matchedCount !== 1) {
+        throw new Error('Database state changed in another server process. This write was rejected to prevent overwriting newer data; retry the operation.');
+      }
+      stateRevision = expectedRevision + 1;
       memoryState = snapshot;
       return result;
     } catch (err) {
