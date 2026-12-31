@@ -56,6 +56,8 @@ export default function App() {
   function openAuth(mode: AuthMode) {
     setAuthMode(mode);
     setAuthOpen(true);
+    const path = mode === 'register' ? '/register' : mode === 'admin' ? '/admin' : '/login';
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
   }
 
   function handleLogout() {
