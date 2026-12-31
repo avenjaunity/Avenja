@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
-import type { MemberUser } from '../types.ts';
+import type { AdminUser, MemberUser } from '../types.ts';
 
 interface MemberLoginPanelProps {
   supportEmail: string;
   onAuthenticated: (user: MemberUser, token: string) => void;
+  onAdminAuthenticated: (admin: AdminUser) => void;
   onRegister: () => void;
 }
 
-export function MemberLoginPanel({ supportEmail, onAuthenticated, onRegister }: MemberLoginPanelProps) {
+export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthenticated, onRegister }: MemberLoginPanelProps) {
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -26,12 +27,24 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onRegister }: 
     }
     setBusy(true);
     try {
-      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/login', {
+      const res = await apiFetch<{
+        token: string;
+        user?: MemberUser;
+        admin?: AdminUser;
+      }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: loginId.trim(), password }),
       });
+      if (!res.token) throw new Error('Sign in response did not include a session token.');
       setAuthToken(res.token);
-      onAuthenticated(res.user, res.token);
+      if (res.admin) {
+        onAdminAuthenticated(res.admin);
+      } else if (res.user) {
+        onAuthenticated(res.user, res.token);
+      } else {
+        setAuthToken(null);
+        throw new Error('Sign in response was incomplete. Please try again.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
