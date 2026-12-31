@@ -63,6 +63,7 @@ type SectionId =
   | 'monthly-roi'
   | 'rank-rewards'
   | 'token-wallet'
+  | 'withdrawals'
   | 'payment-history'
   | 'transaction-history'
   | 'support';
@@ -88,6 +89,7 @@ const SIDEBAR_ITEMS: Array<{ id: SectionId; label: string; icon: React.Component
   { id: 'monthly-roi', label: 'Monthly ROI', icon: Receipt },
   { id: 'rank-rewards', label: 'Rank Rewards', icon: Award },
   { id: 'token-wallet', label: 'Token Wallet', icon: Coins },
+  { id: 'withdrawals', label: 'Withdrawals', icon: Wallet },
   { id: 'payment-history', label: 'Payment History', icon: CreditCard },
   { id: 'transaction-history', label: 'Transaction History', icon: History },
   { id: 'support', label: 'Support', icon: LifeBuoy },
@@ -123,6 +125,11 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
   const [payTxHash, setPayTxHash] = useState('');
   const [payScreenshot, setPayScreenshot] = useState<string | null>(null);
   const [payBusy, setPayBusy] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawMethod, setWithdrawMethod] = useState('USDT BEP20');
+  const [withdrawAddress, setWithdrawAddress] = useState('');
+  const [withdrawNote, setWithdrawNote] = useState('');
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
 
   // Support form
   const [ticketSubject, setTicketSubject] = useState('');
@@ -262,6 +269,31 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
       setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Payment submission failed.' });
     } finally {
       setPayBusy(false);
+    }
+  }
+
+  async function handleWithdrawalRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setBanner(null);
+    setWithdrawBusy(true);
+    try {
+      await apiFetch('/api/member/withdrawals', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: Number(withdrawAmount),
+          payoutMethod: withdrawMethod,
+          payoutAddress: withdrawAddress.trim(),
+          note: withdrawNote.trim(),
+        }),
+      });
+      setWithdrawAmount('');
+      setWithdrawNote('');
+      setBanner({ type: 'ok', text: 'Withdrawal request submitted. The amount is reserved until admin approval or rejection.' });
+      await loadDashboard();
+    } catch (err) {
+      setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Withdrawal request failed.' });
+    } finally {
+      setWithdrawBusy(false);
     }
   }
 
@@ -1307,6 +1339,68 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                         </tr>
                       ))}
                     </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* WITHDRAWAL REQUESTS */}
+          {section === 'withdrawals' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <div className="text-xs text-slate-500">Available to Withdraw</div>
+                  <div className="mt-2 font-mono text-2xl font-bold text-emerald-700">{formatUsdPrecise(data.wallet.availableBalance)}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <div className="text-xs text-slate-500">Total Credited</div>
+                  <div className="mt-2 font-mono text-2xl font-bold text-[#0B172A]">{formatUsdPrecise(data.wallet.totalCredited)}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <div className="text-xs text-slate-500">Total Withdrawn / Debited</div>
+                  <div className="mt-2 font-mono text-2xl font-bold text-[#0B172A]">{formatUsdPrecise(data.wallet.totalDebited)}</div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="font-display text-base font-bold text-[#0B172A]">Request a Withdrawal</h2>
+                <p className="mt-1 text-xs text-slate-500">Only available USD wallet funds can be requested. One pending request per member is allowed.</p>
+                <form onSubmit={handleWithdrawalRequest} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-600">
+                    Amount (USD)
+                    <input type="number" min="0.01" max={data.wallet.availableBalance} step="0.01" required value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Enter amount" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">
+                    Payout Method
+                    <select value={withdrawMethod} onChange={(e) => setWithdrawMethod(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+                      <option value="USDT BEP20">USDT BEP20</option>
+                      <option value="Other">Other (specify in note)</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600 md:col-span-2">
+                    Wallet Address / Payout Details
+                    <input type="text" required maxLength={240} value={withdrawAddress} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your receiving wallet address or payout details" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600 md:col-span-2">
+                    Note (optional)
+                    <input type="text" maxLength={300} value={withdrawNote} onChange={(e) => setWithdrawNote(e.target.value)} placeholder="Optional note for admin" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <div className="md:col-span-2">
+                    <button type="submit" disabled={withdrawBusy || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > data.wallet.availableBalance || data.withdrawalRequests.some((w) => w.status === 'pending')} className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
+                      {withdrawBusy ? 'Submitting...' : 'Submit Withdrawal Request'}
+                    </button>
+                    {data.withdrawalRequests.some((w) => w.status === 'pending') && <p className="mt-2 text-xs text-amber-700">Your existing withdrawal request is awaiting admin review.</p>}
+                  </div>
+                </form>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <div className="border-b border-slate-200 px-5 py-4"><h2 className="font-display text-base font-bold text-[#0B172A]">My Withdrawal Requests</h2></div>
+                {data.withdrawalRequests.length === 0 ? <p className="p-6 text-sm text-slate-500">No withdrawal requests yet.</p> : (
+                  <table className="w-full min-w-[760px] text-left text-xs">
+                    <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3">Method / Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Admin Note</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">{data.withdrawalRequests.map((w) => <tr key={w.id}><td className="px-4 py-3">{formatDateTime(w.createdAt)}</td><td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td><td className="px-4 py-3"><div>{w.payoutMethod}</div><div className="mt-1 break-all text-slate-500">{w.payoutAddress}</div></td><td className="px-4 py-3 font-semibold">{w.status === 'approved' ? 'Approved' : w.status === 'rejected' ? 'Rejected' : 'Pending'}</td><td className="px-4 py-3">{w.adminNote || '—'}</td></tr>)}</tbody>
                   </table>
                 )}
               </div>
