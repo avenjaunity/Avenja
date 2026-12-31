@@ -1,0 +1,128 @@
+import { useState } from 'react';
+import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
+import { apiFetch, setAuthToken } from '../lib/api.ts';
+import type { MemberUser } from '../types.ts';
+
+interface MemberLoginPanelProps {
+  supportEmail: string;
+  onAuthenticated: (user: MemberUser, token: string) => void;
+  onRegister: () => void;
+}
+
+export function MemberLoginPanel({ supportEmail, onAuthenticated, onRegister }: MemberLoginPanelProps) {
+  const [loginId, setLoginId] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!acceptedTerms) {
+      setError('Please accept the Terms & Conditions to continue.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ token: string; user: MemberUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: loginId.trim(), password }),
+      });
+      setAuthToken(res.token);
+      onAuthenticated(res.user, res.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign in failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-xl rounded-2xl border border-white/10 bg-[#0B172A] p-6 shadow-2xl sm:p-8">
+      <div className="mb-6">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#E0BF6A]">Member Access</p>
+        <h2 className="mt-2 font-display text-2xl font-bold text-white">Sign in to Avenja</h2>
+        <p className="mt-2 text-sm text-slate-400">Enter the registered email and password for your member account.</p>
+      </div>
+
+      <form onSubmit={submit} className="space-y-5">
+        <div>
+          <label htmlFor="member-login-id" className="mb-2 block text-sm font-semibold text-slate-200">Login ID / Registered Email</label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              id="member-login-id"
+              type="email"
+              autoComplete="username"
+              required
+              value={loginId}
+              onChange={(e) => setLoginId(e.target.value)}
+              placeholder="Enter your registered email"
+              className="w-full rounded-lg border border-white/15 bg-[#07101F] py-3 pl-10 pr-4 text-sm text-white outline-none placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="member-login-password" className="mb-2 block text-sm font-semibold text-slate-200">Password</label>
+          <div className="relative">
+            <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              id="member-login-password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full rounded-lg border border-white/15 bg-[#07101F] py-3 pl-10 pr-12 text-sm text-white outline-none placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-white"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="h-4 w-4 accent-emerald-500"
+            />
+            I accept the <a href="#terms" className="font-semibold text-emerald-400 underline underline-offset-2">Terms &amp; Conditions</a>
+          </label>
+          <a
+            href={supportEmail ? `mailto:${encodeURIComponent(supportEmail)}?subject=${encodeURIComponent('Avenja member password assistance')}` : '#contact'}
+            className="font-semibold text-[#E0BF6A] hover:text-white"
+          >
+            Forgot Password?
+          </a>
+        </div>
+
+        {error && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>}
+
+        <button
+          type="submit"
+          disabled={busy || !acceptedTerms}
+          className="w-full rounded-lg bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? 'Signing In…' : 'Sign In'}
+        </button>
+      </form>
+
+      <div className="mt-6 border-t border-white/10 pt-5 text-center text-sm text-slate-400">
+        Don&apos;t have an account?{' '}
+        <button type="button" onClick={onRegister} className="font-bold text-emerald-400 hover:text-white">Create Account</button>
+      </div>
+    </div>
+  );
+}
