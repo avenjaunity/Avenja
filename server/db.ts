@@ -84,6 +84,7 @@ function createEmptyDatabase(): DatabaseState {
     tokens: [],
     wallets: [],
     walletTransactions: [],
+    withdrawalRequests: [],
     notifications: [],
     admins: [],
     supportTickets: [],
@@ -170,7 +171,7 @@ export async function initializeDatabase(): Promise<void> {
     if (_revision === undefined) {
       await collection.updateOne({ _id: 'global', _revision: { $exists: false } }, { $set: { _revision: stateRevision } });
     }
-    memoryState = state as DatabaseState;
+    memoryState = { ...state, withdrawalRequests: Array.isArray(state.withdrawalRequests) ? state.withdrawalRequests : [] } as DatabaseState;
     console.log('[DB] Connected to MongoDB; existing application state loaded.');
     return;
   }
