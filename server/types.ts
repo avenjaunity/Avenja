@@ -426,7 +426,14 @@ export interface ContactInquiryEntity {
   createdAt: string;
 }
 
-export interface DatabaseState {
+export interface AuthenticatorFactorEntity {
+  accountId: string;
+  role: 'super_admin' | 'finance_admin' | 'support_admin';
+  secretEncrypted: string;
+  enabledAt: string;
+}
+
+
   version: number;
   counters: {
     memberSeq: number;
