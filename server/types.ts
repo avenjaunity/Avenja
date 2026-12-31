@@ -275,7 +275,9 @@ export interface WalletTransactionEntity {
     | 'package_payment_approved'
     | 'package_payment_rejected'
     | 'admin_credit'
-    | 'admin_debit';
+    | 'admin_debit'
+    | 'withdrawal_request'
+    | 'withdrawal_refund';
   direction: 'credit' | 'debit' | 'info';
   amount: number;
   unit: 'USD' | 'TOKEN';
