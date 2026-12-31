@@ -18,6 +18,7 @@ export interface UserEntity {
   mobile: string;
   email: string;
   walletAddress?: string;
+  walletQrImageDataUrl?: string;
   passwordHash: string;
   passwordSalt: string;
   sponsorUserId: string | null;
