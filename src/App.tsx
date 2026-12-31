@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { apiFetch, setAuthToken } from './lib/api.ts';
+import { apiFetch, getAuthToken, setAuthToken } from './lib/api.ts';
 import type { AdminUser, MemberUser, PublicBootstrap } from './types.ts';
 import { LandingPage } from './components/LandingPage.tsx';
 import { AuthModal, type AuthMode } from './components/AuthModal.tsx';
@@ -15,6 +15,7 @@ export default function App() {
 
   const [memberUser, setMemberUser] = useState<MemberUser | null>(null);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [masterAdminToken, setMasterAdminToken] = useState<string | null>(null);
   const [dashboardSection, setDashboardSection] = useState<'dashboard' | 'buy-new-id'>('dashboard');
 
   const [authOpen, setAuthOpen] = useState(false);
@@ -64,6 +65,7 @@ export default function App() {
     setAuthToken(null);
     setMemberUser(null);
     setAdminUser(null);
+    setMasterAdminToken(null);
     setView('home');
     setDashboardSection('dashboard');
     loadBootstrap();
@@ -99,6 +101,10 @@ export default function App() {
         initialSection={dashboardSection}
         onLogout={handleLogout}
         onGoHome={() => setView('home')}
+        onReturnToAdmin={adminUser?.id === 'env_company_master' && masterAdminToken ? () => {
+          setAuthToken(masterAdminToken);
+          setView('admin');
+        } : undefined}
       />
     );
   }
@@ -109,6 +115,20 @@ export default function App() {
         admin={adminUser}
         onLogout={handleLogout}
         onGoHome={() => setView('home')}
+        onUseMemberMode={async () => {
+          try {
+            const adminToken = getAuthToken();
+            const result = await apiFetch<{ token: string; user: MemberUser }>('/api/admin/company-master/member-session', { method: 'POST' });
+            if (!adminToken) throw new Error('Admin session is missing. Please sign in again.');
+            setMasterAdminToken(adminToken);
+            setAuthToken(result.token);
+            setMemberUser(result.user);
+            setDashboardSection('dashboard');
+            setView('dashboard');
+          } catch (err) {
+            window.alert(err instanceof Error ? err.message : 'Unable to enter member mode.');
+          }
+        }}
       />
     );
   }
@@ -136,6 +156,7 @@ export default function App() {
         }}
         onAdminAuthenticated={(admin) => {
           setAdminUser(admin);
+          setMasterAdminToken(admin.id === 'env_company_master' ? getAuthToken() : null);
           setMemberUser(null);
           setAuthOpen(false);
           setView('admin');
@@ -163,6 +184,7 @@ export default function App() {
         }}
         onAdminAuthenticated={(admin) => {
           setAdminUser(admin);
+          setMasterAdminToken(admin.id === 'env_company_master' ? getAuthToken() : null);
           setMemberUser(null);
           setView('admin');
           loadBootstrap();
