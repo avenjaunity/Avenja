@@ -922,17 +922,43 @@ export function createApiRouter() {
     });
   });
 
+  router.put('/member/wallet-address', requireMember, async (req, res) => {
+    try {
+      const walletAddress = sanitizeString(req.body?.walletAddress, 240);
+      const payoutMethod = sanitizeString(req.body?.payoutMethod, 60) || 'USDT BEP20';
+      if (!walletAddress) throw new Error('Enter your receiving wallet address.');
+      if (payoutMethod === 'USDT BEP20' && !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+        throw new Error('Enter a valid BEP20 (EVM) wallet address beginning with 0x.');
+      }
+      const updated = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user || user.status !== 'active') throw new Error('Active member account required.');
+        const hasPending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
+        if (hasPending) throw new Error('Wallet address cannot be changed while a withdrawal request is pending.');
+        user.walletAddress = walletAddress;
+        user.updatedAt = new Date().toISOString();
+        pushAudit(draft, 'member', user.id, user.memberCode, 'UPDATE_WITHDRAWAL_WALLET', 'Wallet Address', user.id, 'Updated saved withdrawal wallet address.');
+        return { walletAddress: user.walletAddress };
+      });
+      res.json({ user: updated });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save wallet address.' });
+    }
+  });
+
   router.post('/member/withdrawals', requireMember, async (req, res) => {
     try {
       const amount = roundMoney(Number(req.body?.amount));
       const payoutMethod = sanitizeString(req.body?.payoutMethod, 60);
-      const payoutAddress = sanitizeString(req.body?.payoutAddress, 240);
       const memberNote = sanitizeString(req.body?.note, 300);
       if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid withdrawal amount greater than zero.');
-      if (!payoutMethod || !payoutAddress) throw new Error('Payout method and destination details are required.');
+      if (!payoutMethod) throw new Error('Payout method is required.');
       const request = await withTransaction((draft) => {
         const user = draft.users.find((u) => u.id === req.session!.sub);
         if (!user || user.status !== 'active') throw new Error('Only active member accounts can request withdrawals.');
+        const payoutAddress = sanitizeString(user.walletAddress, 240);
+        if (!payoutAddress) throw new Error('Save your withdrawal wallet address before submitting a request.');
+        if (payoutMethod === 'USDT BEP20' && !/^0x[a-fA-F0-9]{40}$/.test(payoutAddress)) throw new Error('Your saved BEP20 wallet address is invalid. Update it before requesting withdrawal.');
         const wallet = ensureWallet(draft, user.id, user.memberCode);
         if (amount > wallet.availableBalance + 0.000001) throw new Error('Withdrawal amount exceeds your available wallet balance.');
         const duplicatePending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
