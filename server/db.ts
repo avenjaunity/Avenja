@@ -87,6 +87,7 @@ function createEmptyDatabase(): DatabaseState {
     withdrawalRequests: [],
     notifications: [],
     admins: [],
+    authenticatorFactors: [],
     supportTickets: [],
     contactInquiries: [],
     settings: createDefaultSettings(),
