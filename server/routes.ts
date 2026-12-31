@@ -1,7 +1,12 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import QRCode from 'qrcode';
 import { readDb, withTransaction, isMongoConfigured, getStorageMode } from './db.ts';
 import {
   generateId,
+  generateAuthenticatorSecret,
+  encryptAuthenticatorSecret,
+  decryptAuthenticatorSecret,
+  verifyAuthenticatorCode,
   hashPassword,
   isValidEmail,
   isValidImageDataUrl,
@@ -540,19 +545,14 @@ export function createApiRouter() {
           `Registered ${email} with primary ID ${idCode} (sponsor: ${sponsorIdCode || 'ROOT'}).`
         );
 
-        const token = signSessionToken({
-          sub: userId,
-          role: 'member',
-          email,
-          name: fullName,
-          memberCode,
-        });
-
-        return { token, user: stripUser(user), primaryId: userIdRecord };
+        return { user: stripUser(user), primaryId: userIdRecord };
       });
 
-      setSessionCookie(res, result.token);
-      res.status(201).json(result);
+      const secret = generateAuthenticatorSecret();
+      const challengeToken = signSessionToken({ sub: result.user.id, role: 'member', email: result.user.email, name: result.user.fullName, memberCode: result.user.memberCode, purpose: 'authenticator_setup', totpSecret: secret }, 10 * 60 * 1000);
+      const otpAuthUrl = `otpauth://totp/AVENJAUNITY:${encodeURIComponent(result.user.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`;
+      const authenticatorQrCode = await QRCode.toDataURL(otpAuthUrl, { width: 240, margin: 1 });
+      res.status(201).json({ ...result, requiresAuthenticatorSetup: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
     }
@@ -624,16 +624,56 @@ export function createApiRouter() {
       user = db.users.find((u) => u.id === email || u.email.toLowerCase() === email) || user;
     }
 
-    const token = signSessionToken({
-      sub: user.id,
-      role: 'member',
-      email: user.email,
-      name: user.fullName,
-      memberCode: user.memberCode,
-    });
+    if (user.authenticatorSecretEncrypted) {
+      const challengeToken = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode, purpose: 'authenticator_verify' }, 10 * 60 * 1000);
+      res.json({ requiresAuthenticator: true, challengeToken, user: stripUser(user) });
+      return;
+    }
+    const secret = generateAuthenticatorSecret();
+    const challengeToken = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode, purpose: 'authenticator_setup', totpSecret: secret }, 10 * 60 * 1000);
+    const otpAuthUrl = `otpauth://totp/AVENJAUNITY:${encodeURIComponent(user.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`;
+    const authenticatorQrCode = await QRCode.toDataURL(otpAuthUrl, { width: 240, margin: 1 });
+    res.json({ requiresAuthenticatorSetup: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret, user: stripUser(user) });
+  });
 
-    setSessionCookie(res, token);
-    res.json({ token, user: stripUser(user) });
+
+  router.post('/auth/verify-authenticator', async (req, res) => {
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+    const code = sanitizeString(req.body?.code, 6);
+    const challenge = verifySessionToken(challengeToken);
+    if (!challenge || challenge.role !== 'member' || !['authenticator_setup', 'authenticator_verify'].includes(challenge.purpose || '')) {
+      res.status(401).json({ error: 'Authenticator setup expired. Please sign in again.' });
+      return;
+    }
+    const db = readDb();
+    const user = db.users.find((entry) => entry.id === challenge.sub);
+    if (!user || user.status === 'suspended') {
+      res.status(401).json({ error: 'This member account is unavailable.' });
+      return;
+    }
+    try {
+      const secret = challenge.purpose === 'authenticator_setup'
+        ? challenge.totpSecret || ''
+        : user.authenticatorSecretEncrypted ? decryptAuthenticatorSecret(user.authenticatorSecretEncrypted) : '';
+      if (!secret || !verifyAuthenticatorCode(secret, code)) {
+        res.status(401).json({ error: 'Invalid authenticator code. Check your app and try again.' });
+        return;
+      }
+      if (challenge.purpose === 'authenticator_setup') {
+        await withTransaction((draft) => {
+          const current = draft.users.find((entry) => entry.id === challenge.sub);
+          if (!current) throw new Error('Member account was not found.');
+          if (current.authenticatorSecretEncrypted) throw new Error('Authenticator is already configured for this account.');
+          current.authenticatorSecretEncrypted = encryptAuthenticatorSecret(secret);
+        });
+      }
+      const token = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode });
+      setSessionCookie(res, token);
+      const refreshed = readDb().users.find((entry) => entry.id === user.id) || user;
+      res.json({ token, user: stripUser(refreshed) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Authenticator verification failed.' });
+    }
   });
 
   router.post('/auth/logout', (_req, res) => {

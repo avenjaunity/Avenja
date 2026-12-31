@@ -13,6 +13,8 @@ export interface SessionPayload {
   email: string;
   name: string;
   memberCode?: string;
+  purpose?: 'authenticator_setup' | 'authenticator_verify';
+  totpSecret?: string;
   exp: number;
 }
 
@@ -30,10 +32,10 @@ export function verifyPassword(password: string, storedHash: string, storedSalt:
   return crypto.timingSafeEqual(computed, stored);
 }
 
-export function signSessionToken(payload: Omit<SessionPayload, 'exp'>): string {
+export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlMs = TOKEN_TTL_MS): string {
   const full: SessionPayload = {
     ...payload,
-    exp: Date.now() + TOKEN_TTL_MS,
+    exp: Date.now() + ttlMs,
   };
   const encoded = Buffer.from(JSON.stringify(full), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
@@ -59,6 +61,55 @@ export function verifySessionToken(token: string | undefined | null): SessionPay
   } catch {
     return null;
   }
+}
+
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export function generateAuthenticatorSecret(): string {
+  const bytes = crypto.randomBytes(20);
+  let bits = '';
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, '0');
+  let output = '';
+  for (let i = 0; i < bits.length; i += 5) output += BASE32_ALPHABET[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return output;
+}
+function decodeBase32(value: string): Buffer {
+  const clean = value.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  for (const char of clean) bits += BASE32_ALPHABET.indexOf(char).toString(2).padStart(5, '0');
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+export function verifyAuthenticatorCode(secret: string, code: string, now = Date.now()): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  const key = decodeBase32(secret);
+  const counter = Math.floor(now / 30000);
+  for (let offset = -1; offset <= 1; offset++) {
+    const message = Buffer.alloc(8);
+    message.writeBigUInt64BE(BigInt(counter + offset));
+    const digest = crypto.createHmac('sha1', key).update(message).digest();
+    const index = digest[digest.length - 1] & 0x0f;
+    const binary = ((digest[index] & 0x7f) << 24) | ((digest[index + 1] & 0xff) << 16) | ((digest[index + 2] & 0xff) << 8) | (digest[index + 3] & 0xff);
+    if (String(binary % 1000000).padStart(6, '0') === code) return true;
+  }
+  return false;
+}
+function authenticatorEncryptionKey(): Buffer {
+  return crypto.createHash('sha256').update(SESSION_SECRET).digest();
+}
+export function encryptAuthenticatorSecret(secret: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', authenticatorEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return [iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
+}
+export function decryptAuthenticatorSecret(value: string): string {
+  const [ivPart, tagPart, dataPart] = value.split('.');
+  if (!ivPart || !tagPart || !dataPart) throw new Error('Authenticator secret is invalid.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', authenticatorEncryptionKey(), Buffer.from(ivPart, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(dataPart, 'base64url')), decipher.final()]).toString('utf8');
 }
 
 export function generateId(prefix: string): string {

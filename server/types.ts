@@ -20,6 +20,7 @@ export interface UserEntity {
   walletAddress?: string;
   walletQrImageDataUrl?: string;
   termsAcceptedAt?: string;
+  authenticatorSecretEncrypted?: string;
   passwordHash: string;
   passwordSalt: string;
   sponsorUserId: string | null;
