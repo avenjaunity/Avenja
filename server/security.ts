@@ -14,7 +14,7 @@ export interface SessionPayload {
   name: string;
   memberCode?: string;
   authenticatorVerified?: boolean;
-  purpose?: 'authenticator_setup' | 'authenticator_verify';
+  purpose?: 'authenticator_setup' | 'authenticator_verify' | 'security_setup' | 'security_verify';
   totpSecret?: string;
   exp: number;
 }
