@@ -171,7 +171,7 @@ export async function initializeDatabase(): Promise<void> {
   }
 
   const initialState = loadFromDisk();
-  await collection.insertOne({ ...initialState, _id: 'global' });
+  await collection.updateOne({ _id: 'global' }, { $setOnInsert: initialState }, { upsert: true });
   memoryState = initialState;
   console.log('[DB] Connected to MongoDB; initial state imported from local storage or defaults.');
 }
