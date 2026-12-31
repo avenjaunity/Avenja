@@ -1399,8 +1399,8 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                   </label>
 {!data.user.walletAddress || !data.user.walletQrImageDataUrl ? (
                     <>
-                      <div className="md:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                        Save your receiving wallet address and QR screenshot once. They will be used for future withdrawal requests.
+                      <div className="md:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                        <strong>Important: One-time wallet setup.</strong> Your wallet address and QR screenshot can be saved only once and cannot be changed later from your account. Please carefully verify the address character by character and make sure the QR code belongs to the same receiving wallet before saving. An incorrect address may result in funds being sent to the wrong wallet.
                       </div>
                       <label className="text-xs font-semibold text-slate-600 md:col-span-2">
                         Withdrawal Wallet Address
