@@ -928,7 +928,7 @@ export function createApiRouter() {
       const payoutMethod = sanitizeString(req.body?.payoutMethod, 60) || 'USDT BEP20';
       const walletQrImageDataUrl = typeof req.body?.walletQrImageDataUrl === 'string' ? req.body.walletQrImageDataUrl : '';
       if (!walletAddress) throw new Error('Enter your receiving wallet address.');
-      if (walletQrImageDataUrl && (!/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(walletQrImageDataUrl) || walletQrImageDataUrl.length > 1400000)) throw new Error('Upload a valid PNG, JPG or WEBP wallet QR screenshot under 1 MB.');
+      if (walletQrImageDataUrl && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(walletQrImageDataUrl) || walletQrImageDataUrl.length > 1400000)) throw new Error('Upload a valid PNG, JPG or WEBP wallet QR screenshot under 1 MB.');
       if (payoutMethod === 'USDT BEP20' && !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
         throw new Error('Enter a valid BEP20 (EVM) wallet address beginning with 0x.');
       }
