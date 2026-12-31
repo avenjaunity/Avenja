@@ -65,6 +65,20 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
     return;
   }
+  const db = readDb();
+  if (payload.role === 'member') {
+    const user = db.users.find((entry) => entry.id === payload.sub);
+    if (!user || user.status === 'suspended') {
+      res.status(401).json({ error: 'This account is unavailable. Please sign in again or contact support.' });
+      return;
+    }
+  } else if (payload.sub !== 'env_super_admin') {
+    const admin = db.admins.find((entry) => entry.id === payload.sub);
+    if (!admin || !admin.active || admin.role !== payload.role) {
+      res.status(401).json({ error: 'Administrator account is inactive or no longer valid. Please sign in again.' });
+      return;
+    }
+  }
   req.session = payload;
   next();
 }
@@ -79,15 +93,16 @@ function requireMember(req: Request, res: Response, next: NextFunction) {
   });
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  requireAuth(req, res, () => {
-    const r = req.session?.role;
-    if (r !== 'super_admin' && r !== 'finance_admin' && r !== 'support_admin') {
-      res.status(403).json({ error: 'Administrator privileges required.' });
-      return;
-    }
-    next();
-  });
+function requireAdminRoles(...allowed: Array<SessionPayload['role']>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    requireAuth(req, res, () => {
+      if (!allowed.includes(req.session!.role)) {
+        res.status(403).json({ error: 'Your administrator role does not have permission for this action.' });
+        return;
+      }
+      next();
+    });
+  };
 }
 
 function isEnvAdminConfigured(): boolean {
@@ -787,6 +802,15 @@ export function createApiRouter() {
           if (!parentNode) {
             throw new Error(`Parent ID "${parentIdCodeInput}" not found.`);
           }
+          const allowedParentIds = new Set(ownedIds.map((id) => id.idCode));
+          for (const owned of ownedIds) {
+            for (const descendant of getDescendants(draft, owned.idCode)) {
+              allowedParentIds.add(descendant.idCode);
+            }
+          }
+          if (!allowedParentIds.has(parentNode.idCode)) {
+            throw new Error('Additional IDs can only be placed under your own IDs or your existing downline.');
+          }
         } else {
           parentNode = ownedIds[0];
         }
@@ -1132,7 +1156,7 @@ export function createApiRouter() {
   });
 
   // ================= SUPER ADMIN ROUTES =================
-  router.get('/admin/dashboard', requireAdmin, (_req, res) => {
+  router.get('/admin/dashboard', requireAdminRoles('super_admin', 'finance_admin', 'support_admin'), (_req, res) => {
     const db = readDb();
     const totalBusiness = roundMoney(
       db.payments.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0)
@@ -1199,7 +1223,7 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/admin/genealogy', requireAdmin, (req, res) => {
+  router.get('/admin/genealogy', requireAdminRoles('super_admin', 'support_admin'), (req, res) => {
     const db = readDb();
     const rootCode = sanitizeString(req.query.rootIdCode, 40).toUpperCase();
     const rootCandidates = db.userIds.filter((i) => i.parentIdCode === null);
@@ -1219,7 +1243,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/payments/:id/approve', requireAdmin, async (req, res) => {
+  router.post('/admin/payments/:id/approve', requireAdminRoles('super_admin', 'finance_admin'), async (req, res) => {
     try {
       const outcome = await withTransaction((draft) => {
         const payment = draft.payments.find((p) => p.id === req.params.id);
@@ -1232,7 +1256,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/admin/payments/:id/reject', requireAdmin, async (req, res) => {
+  router.post('/admin/payments/:id/reject', requireAdminRoles('super_admin', 'finance_admin'), async (req, res) => {
     try {
       const reason = sanitizeString(req.body?.reason, 500) || 'Transaction could not be verified on-chain.';
       await withTransaction((draft) => {
@@ -1295,7 +1319,7 @@ export function createApiRouter() {
   });
 
   // Trigger Monthly ROI batch for YYYY-MM (credits on exact last calendar date of that month)
-  router.post('/admin/roi/run', requireAdmin, async (req, res) => {
+  router.post('/admin/roi/run', requireAdminRoles('super_admin', 'finance_admin'), async (req, res) => {
     try {
       const periodKey = sanitizeString(req.body?.periodKey, 7);
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodKey)) {
@@ -1312,7 +1336,7 @@ export function createApiRouter() {
   });
 
   // Update configurable MLM rules, website settings, BEP20 wallet & QR code
-  router.put('/admin/settings', requireAdmin, async (req, res) => {
+  router.put('/admin/settings', requireAdminRoles('super_admin'), async (req, res) => {
     try {
       if (req.session!.role !== 'super_admin') {
         res.status(403).json({ error: 'Only Super Administrators can modify system settings.' });
@@ -1411,7 +1435,7 @@ export function createApiRouter() {
   });
 
   // Update package attributes
-  router.put('/admin/packages/:id', requireAdmin, async (req, res) => {
+  router.put('/admin/packages/:id', requireAdminRoles('super_admin'), async (req, res) => {
     try {
       const updated = await withTransaction((draft) => {
         const pkg = draft.packages.find((p) => p.id === req.params.id);
@@ -1432,7 +1456,7 @@ export function createApiRouter() {
   });
 
   // Admin Wallet adjustment (permanent ledger entry)
-  router.post('/admin/wallets/adjust', requireAdmin, async (req, res) => {
+  router.post('/admin/wallets/adjust', requireAdminRoles('super_admin'), async (req, res) => {
     try {
       const userId = sanitizeString(req.body?.userId, 80);
       const direction = req.body?.direction === 'debit' ? 'debit' : 'credit';
@@ -1516,7 +1540,7 @@ export function createApiRouter() {
   });
 
   // Admin member status toggle
-  router.put('/admin/users/:id/status', requireAdmin, async (req, res) => {
+  router.put('/admin/users/:id/status', requireAdminRoles('super_admin'), async (req, res) => {
     try {
       const status = req.body?.status;
       if (status !== 'active' && status !== 'inactive' && status !== 'suspended') {
@@ -1537,7 +1561,7 @@ export function createApiRouter() {
   });
 
   // Admin reply to support ticket
-  router.post('/admin/support/:id/reply', requireAdmin, async (req, res) => {
+  router.post('/admin/support/:id/reply', requireAdminRoles('super_admin', 'support_admin'), async (req, res) => {
     try {
       const body = sanitizeString(req.body?.body, 2000);
       const status = req.body?.status === 'closed' ? 'closed' : 'answered';
@@ -1566,7 +1590,7 @@ export function createApiRouter() {
   });
 
   // Add additional admin role account
-  router.post('/admin/roles', requireAdmin, async (req, res) => {
+  router.post('/admin/roles', requireAdminRoles('super_admin'), async (req, res) => {
     try {
       if (req.session!.role !== 'super_admin') {
         res.status(403).json({ error: 'Only Super Admin can create administrator accounts.' });
@@ -1609,7 +1633,7 @@ export function createApiRouter() {
   });
 
   // Safe CSV Report Export
-  router.get('/admin/reports/:kind', requireAdmin, (req, res) => {
+  router.get('/admin/reports/:kind', requireAdminRoles('super_admin', 'finance_admin'), (req, res) => {
     const db = readDb();
     const kind = sanitizeString(req.params.kind, 40);
     let headers: string[] = [];
