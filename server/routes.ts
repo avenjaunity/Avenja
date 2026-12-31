@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { readDb, withTransaction, isMongoConfigured } from './db.ts';
+import { readDb, withTransaction, isMongoConfigured, getStorageMode } from './db.ts';
 import {
   generateId,
   hashPassword,
@@ -136,7 +136,7 @@ export function createApiRouter() {
         totalPackages: db.packages.filter((p) => p.active).length,
       },
       adminSetupRequired: db.admins.length === 0 && !isEnvAdminConfigured(),
-      storageMode: 'transactional_local_ledger',
+      storageMode: getStorageMode(),
     });
   });
 
@@ -1195,7 +1195,7 @@ export function createApiRouter() {
       auditLogs: db.auditLogs.slice(0, 200),
       settings: db.settings,
       mongoCollections: MONGO_COLLECTIONS,
-      storageMode: isMongoConfigured() ? 'mongodb_configured' : 'transactional_local_ledger',
+      storageMode: getStorageMode(),
     });
   });
 
