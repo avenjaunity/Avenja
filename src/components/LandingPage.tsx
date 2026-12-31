@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
 import type { PublicBootstrap } from '../types.ts';
 import { formatNumber, formatUsd, formatUsdPrecise } from '../lib/format.ts';
 import { apiFetch } from '../lib/api.ts';
