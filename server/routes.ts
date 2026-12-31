@@ -915,10 +915,76 @@ export function createApiRouter() {
       tokensLedger: db.tokens.filter((t) => t.userId === userId),
       payments: db.payments.filter((p) => p.userId === userId),
       walletTransactions: db.walletTransactions.filter((t) => t.userId === userId),
+      withdrawalRequests: (db.withdrawalRequests || []).filter((w) => w.userId === userId),
       notifications: db.notifications.filter((n) => n.userId === userId).slice(0, 60),
       supportTickets: db.supportTickets.filter((t) => t.userId === userId),
       earningsChart: Array.from(monthlyMap.values()).sort((a, b) => a.period.localeCompare(b.period)),
     });
+  });
+
+  router.post('/member/withdrawals', requireMember, async (req, res) => {
+    try {
+      const amount = roundMoney(Number(req.body?.amount));
+      const payoutMethod = sanitizeString(req.body?.payoutMethod, 60);
+      const payoutAddress = sanitizeString(req.body?.payoutAddress, 240);
+      const memberNote = sanitizeString(req.body?.note, 300);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid withdrawal amount greater than zero.');
+      if (!payoutMethod || !payoutAddress) throw new Error('Payout method and destination details are required.');
+      const request = await withTransaction((draft) => {
+        const user = draft.users.find((u) => u.id === req.session!.sub);
+        if (!user || user.status !== 'active') throw new Error('Only active member accounts can request withdrawals.');
+        const wallet = ensureWallet(draft, user.id, user.memberCode);
+        if (amount > wallet.availableBalance + 0.000001) throw new Error('Withdrawal amount exceeds your available wallet balance.');
+        const duplicatePending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
+        if (duplicatePending) throw new Error('You already have a pending withdrawal request. Wait for admin review before submitting another.');
+        const now = new Date().toISOString();
+        const id = generateId('wd');
+        const transactionId = generateId('wtx');
+        const walletTx = {
+          id: transactionId,
+          transactionId: nextTransactionId(draft),
+          userId: user.id,
+          memberCode: user.memberCode,
+          idCode: null,
+          walletSection: 'main' as const,
+          incomeType: 'withdrawal_request' as const,
+          direction: 'debit' as const,
+          amount,
+          unit: 'USD' as const,
+          referenceId: id,
+          status: 'pending' as const,
+          description: `Withdrawal request to ${payoutMethod}: ${payoutAddress}`,
+          createdAt: now,
+        };
+        wallet.availableBalance = roundMoney(wallet.availableBalance - amount);
+        wallet.updatedAt = now;
+        draft.walletTransactions.unshift(walletTx);
+        const record = {
+          id,
+          userId: user.id,
+          memberCode: user.memberCode,
+          amount,
+          payoutMethod,
+          payoutAddress,
+          memberNote,
+          status: 'pending' as const,
+          adminNote: null,
+          reviewedByAdminId: null,
+          reviewedAt: null,
+          walletTransactionId: transactionId,
+          createdAt: now,
+        };
+        draft.withdrawalRequests = draft.withdrawalRequests || [];
+        draft.withdrawalRequests.unshift(record);
+        pushNotification(draft, 'ADMIN', 'withdrawal_request', `Withdrawal request: ${user.memberCode}`, `${user.fullName} requested ${amount.toFixed(2)} USD via ${payoutMethod}.`, id);
+        pushNotification(draft, user.id, 'withdrawal_request', 'Withdrawal request submitted', `${amount.toFixed(2)} USD withdrawal request is pending admin review.`, id);
+        pushAudit(draft, 'member', user.id, user.memberCode, 'WITHDRAWAL_REQUEST', 'Withdrawal', id, `Requested ${amount.toFixed(2)} USD via ${payoutMethod}.`);
+        return record;
+      });
+      res.status(201).json({ withdrawal: request });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Withdrawal request failed.' });
+    }
   });
 
   router.put('/member/profile', requireMember, async (req, res) => {
@@ -1388,6 +1454,7 @@ export function createApiRouter() {
       tokens: db.tokens,
       wallets: db.wallets,
       walletTransactions: db.walletTransactions,
+      withdrawalRequests: db.withdrawalRequests || [],
       notifications: db.notifications.filter((n) => n.userId === 'ADMIN').slice(0, 80),
       supportTickets: db.supportTickets,
       contactInquiries: db.contactInquiries,
@@ -1628,6 +1695,78 @@ export function createApiRouter() {
       res.json({ package: updated });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Package update failed.' });
+    }
+  });
+
+  router.post('/admin/withdrawals/:id/approve', requireAdminRoles('super_admin', 'finance_admin'), async (req, res) => {
+    try {
+      const adminNote = sanitizeString(req.body?.note, 300);
+      await withTransaction((draft) => {
+        const request = (draft.withdrawalRequests || []).find((w) => w.id === req.params.id);
+        if (!request) throw new Error('Withdrawal request not found.');
+        if (request.status !== 'pending') throw new Error('This withdrawal request has already been reviewed.');
+        const walletTx = draft.walletTransactions.find((tx) => tx.id === request.walletTransactionId);
+        if (!walletTx || walletTx.status !== 'pending') throw new Error('Matching pending wallet ledger entry was not found.');
+        const now = new Date().toISOString();
+        request.status = 'approved';
+        request.adminNote = adminNote || null;
+        request.reviewedByAdminId = req.session!.sub;
+        request.reviewedAt = now;
+        walletTx.status = 'completed';
+        const wallet = ensureWallet(draft, request.userId, request.memberCode);
+        wallet.totalDebited = roundMoney(wallet.totalDebited + request.amount);
+        wallet.updatedAt = now;
+        pushNotification(draft, request.userId, 'withdrawal_approved', 'Withdrawal approved', `Your withdrawal request for ${request.amount.toFixed(2)} USD was approved. Please check the payout destination you supplied.`, request.id);
+        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'APPROVE_WITHDRAWAL', 'Withdrawal', request.id, `Approved ${request.amount.toFixed(2)} USD for ${request.memberCode}. Admin note: ${adminNote || 'None'}`);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Withdrawal approval failed.' });
+    }
+  });
+
+  router.post('/admin/withdrawals/:id/reject', requireAdminRoles('super_admin', 'finance_admin'), async (req, res) => {
+    try {
+      const reason = sanitizeString(req.body?.reason, 300);
+      if (!reason) throw new Error('Please enter a rejection reason.');
+      await withTransaction((draft) => {
+        const request = (draft.withdrawalRequests || []).find((w) => w.id === req.params.id);
+        if (!request) throw new Error('Withdrawal request not found.');
+        if (request.status !== 'pending') throw new Error('This withdrawal request has already been reviewed.');
+        const walletTx = draft.walletTransactions.find((tx) => tx.id === request.walletTransactionId);
+        if (!walletTx || walletTx.status !== 'pending') throw new Error('Matching pending wallet ledger entry was not found.');
+        const now = new Date().toISOString();
+        request.status = 'rejected';
+        request.adminNote = reason;
+        request.reviewedByAdminId = req.session!.sub;
+        request.reviewedAt = now;
+        walletTx.status = 'rejected';
+        const wallet = ensureWallet(draft, request.userId, request.memberCode);
+        wallet.availableBalance = roundMoney(wallet.availableBalance + request.amount);
+        wallet.updatedAt = now;
+        const refundTxId = generateId('wtx');
+        draft.walletTransactions.unshift({
+          id: refundTxId,
+          transactionId: nextTransactionId(draft),
+          userId: request.userId,
+          memberCode: request.memberCode,
+          idCode: null,
+          walletSection: 'main',
+          incomeType: 'withdrawal_refund',
+          direction: 'credit',
+          amount: request.amount,
+          unit: 'USD',
+          referenceId: request.id,
+          status: 'completed',
+          description: `Refund for rejected withdrawal: ${reason}`,
+          createdAt: now,
+        });
+        pushNotification(draft, request.userId, 'withdrawal_rejected', 'Withdrawal rejected', `Your ${request.amount.toFixed(2)} USD withdrawal request was rejected. Reason: ${reason}. The amount has been returned to your available wallet balance.`, request.id);
+        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'REJECT_WITHDRAWAL', 'Withdrawal', request.id, `Rejected ${request.amount.toFixed(2)} USD for ${request.memberCode}: ${reason}`);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Withdrawal rejection failed.' });
     }
   });
 
