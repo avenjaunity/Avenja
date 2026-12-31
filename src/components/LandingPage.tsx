@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle2, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
+import { CheckCircle2, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
 import type { PublicBootstrap } from '../types.ts';
 import { formatNumber, formatUsd, formatUsdPrecise } from '../lib/format.ts';
 import { apiFetch } from '../lib/api.ts';
@@ -116,28 +116,6 @@ export function LandingPage({
               <a href="#plan" onClick={() => setMobileMenu(false)}>MLM Plan</a>
               <a href="#rewards" onClick={() => setMobileMenu(false)}>Rewards</a>
               <a href="#contact" onClick={() => setMobileMenu(false)}>Contact</a>
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenu(false);
-                    onOpenAuth('login');
-                  }}
-                  className="flex-1 rounded-lg border border-white/20 px-4 py-2 text-xs font-semibold text-white"
-                >
-                  Login
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenu(false);
-                    onOpenAuth('register');
-                  }}
-                  className="flex-1 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white"
-                >
-                  Register
-                </button>
-              </div>
             </div>
           </div>
         )}
@@ -156,23 +134,6 @@ export function LandingPage({
             <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-300">
               {settings.tagline} Manage multiple independent IDs, monitor 2X and 3X payout caps, explore your live interactive genealogy tree, and track every dollar in a permanent accounting ledger.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={() => onOpenAuth('register')}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500"
-              >
-                Create Account
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="inline-flex items-center rounded-lg border border-white/25 px-6 py-3 text-sm font-semibold text-white transition hover:border-white/50 hover:bg-white/5"
-              >
-                Member Login
-              </button>
-            </div>
             <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">
               <span>9 Membership Packages ($1 – $5,000)</span>
               <span aria-hidden="true">·</span>
@@ -664,12 +625,6 @@ export function LandingPage({
             <a href="#packages" className="hover:text-white">Packages</a>
             <a href="#plan" className="hover:text-white">MLM Plan</a>
             <a href="#rewards" className="hover:text-white">Rewards</a>
-            <button type="button" onClick={() => onOpenAuth('login')} className="hover:text-white">
-              Member Login
-            </button>
-            <button type="button" onClick={() => onOpenAuth('register')} className="hover:text-white">
-              Register
-            </button>
 
           </div>
         </div>
