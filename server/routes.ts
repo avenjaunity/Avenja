@@ -44,7 +44,7 @@ declare global {
 }
 
 function stripUser(user: DatabaseState['users'][number]) {
-  const { passwordHash: _ph, passwordSalt: _ps, ...safe } = user;
+  const { passwordHash: _ph, passwordSalt: _ps, authenticatorSecretEncrypted: _totp, ...safe } = user;
   return safe;
 }
 
@@ -55,8 +55,19 @@ function stripAdmin(admin: DatabaseState['admins'][number]) {
 
 function extractBearer(req: Request): string | null {
   const auth = req.headers.authorization;
-  if (!auth || !auth.startsWith('Bearer ')) return null;
-  return auth.slice(7).trim();
+  if (auth?.startsWith('Bearer ')) return auth.slice(7).trim();
+  const cookie = req.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith('avenja_session='));
+  return cookie ? decodeURIComponent(cookie.slice('avenja_session='.length)) : null;
+}
+
+function setSessionCookie(res: Response, token: string) {
+  res.cookie('avenja_session', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  });
 }
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -540,6 +551,7 @@ export function createApiRouter() {
         return { token, user: stripUser(user), primaryId: userIdRecord };
       });
 
+      setSessionCookie(res, result.token);
       res.status(201).json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
@@ -589,8 +601,8 @@ export function createApiRouter() {
       }
     }
 
-    const db = readDb();
-    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    let db = readDb();
+    let user = db.users.find((u) => u.email.toLowerCase() === email);
     if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
@@ -598,6 +610,18 @@ export function createApiRouter() {
     if (user.status === 'suspended') {
       res.status(403).json({ error: 'This account has been suspended. Contact support.' });
       return;
+    }
+    if (!user.termsAcceptedAt) {
+      if (req.body?.acceptedTerms !== true) {
+        res.status(428).json({ termsAcceptanceRequired: true, error: 'Please accept the Terms & Conditions once to continue.' });
+        return;
+      }
+      await withTransaction((draft) => {
+        const current = draft.users.find((entry) => entry.id === user!.id);
+        if (current && !current.termsAcceptedAt) current.termsAcceptedAt = new Date().toISOString();
+      });
+      db = readDb();
+      user = db.users.find((u) => u.id === email || u.email.toLowerCase() === email) || user;
     }
 
     const token = signSessionToken({
@@ -608,7 +632,13 @@ export function createApiRouter() {
       memberCode: user.memberCode,
     });
 
+    setSessionCookie(res, token);
     res.json({ token, user: stripUser(user) });
+  });
+
+  router.post('/auth/logout', (_req, res) => {
+    res.clearCookie('avenja_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+    res.json({ ok: true });
   });
 
   // Company Master only: issue a member-scoped session for its own permanent root account.
@@ -631,6 +661,7 @@ export function createApiRouter() {
       name: user.fullName,
       memberCode: user.memberCode,
     });
+    setSessionCookie(res, token);
     res.json({ token, user: stripUser(user) });
   });
 
@@ -742,6 +773,7 @@ export function createApiRouter() {
         return { token, admin: stripAdmin(admin) };
       });
 
+      setSessionCookie(res, result.token);
       res.status(201).json(result);
     } catch (err) {
       res.status(403).json({ error: err instanceof Error ? err.message : 'Admin setup failed.' });
@@ -769,6 +801,8 @@ export function createApiRouter() {
           email: envEmail,
           name: 'Super Administrator',
         });
+        setSessionCookie(res, token);
+        setSessionCookie(res, token);
         res.json({
           token,
           admin: {
@@ -796,6 +830,7 @@ export function createApiRouter() {
       email: admin.email,
       name: admin.fullName,
     });
+    setSessionCookie(res, token);
     res.json({ token, admin: stripAdmin(admin) });
   });
 

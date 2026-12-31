@@ -15,16 +15,13 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsRequired, setTermsRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!acceptedTerms) {
-      setError('Please accept the Terms & Conditions to continue.');
-      return;
-    }
     setBusy(true);
     try {
       const res = await apiFetch<{
@@ -33,7 +30,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         admin?: AdminUser;
       }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginId.trim(), password }),
+        body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms }),
       });
       if (!res.token) throw new Error('Sign in response did not include a session token.');
       setAuthToken(res.token);
@@ -46,7 +43,12 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         throw new Error('Sign in response was incomplete. Please try again.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign in failed.');
+      if (err instanceof Error && err.message.includes('accept the Terms & Conditions')) {
+        setTermsRequired(true);
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : 'Sign in failed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -104,15 +106,16 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <label className="flex cursor-pointer items-center gap-2 text-slate-300">
+          {termsRequired && <label className="flex cursor-pointer items-center gap-2 text-slate-300">
             <input
               type="checkbox"
               checked={acceptedTerms}
               onChange={(e) => setAcceptedTerms(e.target.checked)}
               className="h-4 w-4 accent-emerald-500"
+              required
             />
             I accept the <span className="font-semibold text-emerald-400">Terms &amp; Conditions</span>
-          </label>
+          </label>}
           <a
             href={supportEmail ? `mailto:${encodeURIComponent(supportEmail)}?subject=${encodeURIComponent('Avenja member password assistance')}` : '#contact'}
             className="font-semibold text-[#E0BF6A] hover:text-white"
@@ -125,7 +128,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
 
         <button
           type="submit"
-          disabled={busy || !acceptedTerms}
+          disabled={busy || (termsRequired && !acceptedTerms)}
           className="w-full rounded-lg bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? 'Signing In…' : 'Sign In'}

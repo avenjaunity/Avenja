@@ -5,7 +5,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET && process.env.SESSION_SECRET.
   ? process.env.SESSION_SECRET.trim()
   : crypto.randomBytes(32).toString('hex');
 
-const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30-day persistent session
 
 export interface SessionPayload {
   sub: string;

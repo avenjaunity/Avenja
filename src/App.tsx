@@ -34,6 +34,14 @@ export default function App() {
 
   useEffect(() => {
     loadBootstrap();
+    let active = true;
+    apiFetch<{ role: 'member' | 'super_admin' | 'finance_admin' | 'support_admin'; user?: MemberUser; admin?: AdminUser }>('/api/auth/me')
+      .then((session) => {
+        if (!active) return;
+        if (session.user) { setMemberUser(session.user); setView('dashboard'); }
+        else if (session.admin) { setAdminUser(session.admin); setView('admin'); }
+      })
+      .catch(() => { /* No saved session; remain on the public landing page. */ });
 
     // Detect referral link query parameter (?ref=AVJ100001) or route path
     const params = new URLSearchParams(window.location.search);
@@ -52,6 +60,7 @@ export default function App() {
       setAuthMode('admin');
       setAuthOpen(true);
     }
+    return () => { active = false; };
   }, [loadBootstrap]);
 
   function openAuth(mode: AuthMode) {
@@ -62,6 +71,7 @@ export default function App() {
   }
 
   function handleLogout() {
+    void apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setAuthToken(null);
     setMemberUser(null);
     setAdminUser(null);

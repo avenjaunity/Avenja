@@ -25,6 +25,7 @@ export async function apiFetch<T>(
 
   const res = await fetch(path, {
     ...options,
+    credentials: 'same-origin',
     headers,
   });
 
