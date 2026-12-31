@@ -937,12 +937,13 @@ export function createApiRouter() {
         if (!user || user.status !== 'active') throw new Error('Active member account required.');
         const hasPending = (draft.withdrawalRequests || []).some((w) => w.userId === user.id && w.status === 'pending');
         if (hasPending) throw new Error('Wallet address cannot be changed while a withdrawal request is pending.');
-        if (user.walletAddress || user.walletQrImageDataUrl) throw new Error('Your withdrawal wallet address and QR are already saved. Contact support if they need correction.');
+        if (user.walletQrImageDataUrl) throw new Error('Your withdrawal wallet address and QR are already saved. Contact support if they need correction.');
+        if (user.walletAddress && user.walletAddress !== walletAddress) throw new Error('Your previously saved wallet address is locked. Enter the exact same address to add its missing QR screenshot.');
         if (!walletQrImageDataUrl) throw new Error('Upload your wallet QR screenshot before saving your withdrawal wallet.');
-        user.walletAddress = walletAddress;
-        if (walletQrImageDataUrl) user.walletQrImageDataUrl = walletQrImageDataUrl;
+        if (!user.walletAddress) user.walletAddress = walletAddress;
+        user.walletQrImageDataUrl = walletQrImageDataUrl;
         user.updatedAt = new Date().toISOString();
-        pushAudit(draft, 'member', user.id, user.memberCode, 'UPDATE_WITHDRAWAL_WALLET', 'Wallet Address', user.id, 'Updated saved withdrawal wallet address.');
+        pushAudit(draft, 'member', user.id, user.memberCode, 'UPDATE_WITHDRAWAL_WALLET', 'Wallet Address', user.id, user.walletAddress === walletAddress ? 'Saved withdrawal wallet QR screenshot; existing wallet address was preserved when present.' : 'Saved withdrawal wallet address and QR screenshot.');
         return { walletAddress: user.walletAddress, walletQrImageDataUrl: user.walletQrImageDataUrl || null };
       });
       res.json({ user: updated });
