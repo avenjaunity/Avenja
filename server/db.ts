@@ -138,7 +138,7 @@ function saveToDisk(state: DatabaseState) {
 
 let memoryState: DatabaseState | null = null;
 let mongoClient: MongoClient | null = null;
-let stateCollection: Collection<DatabaseState & { _id: string }> | null = null;
+let stateCollection: Collection<DatabaseState & { _id: string; _revision?: number }> | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
 let stateRevision = 0;
 
