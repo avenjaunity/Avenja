@@ -120,6 +120,13 @@ export default function App() {
         authenticatedLabel={
           adminUser ? 'Admin Console' : memberUser ? 'Open Dashboard' : null
         }
+        onMemberAuthenticated={(user, token) => {
+          setMemberUser(user);
+          setAdminUser(null);
+          setDashboardSection('dashboard');
+          setView('dashboard');
+          loadBootstrap();
+        }}
       />
 
       <AuthModal
