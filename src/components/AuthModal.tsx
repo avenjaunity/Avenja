@@ -167,8 +167,8 @@ export function AuthModal({
   }
 
   return (
-    <main className="min-h-screen w-full bg-[#07101F] px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-2xl overflow-hidden rounded-xl border border-white/10 bg-white shadow-2xl">
+    <main className="min-h-screen w-full bg-[#07101F] px-0 py-0">
+      <div className="min-h-screen w-full overflow-hidden border-0 bg-white shadow-none">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-[#07101F] px-6 py-4">
           <Logo tone="light" compact />
           <button
