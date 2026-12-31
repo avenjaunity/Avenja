@@ -12,8 +12,16 @@ import type {
 import { generateId, getLastCalendarDateOfMonth, roundMoney } from './security.ts';
 
 export function nextMemberCode(draft: DatabaseState): string {
-  draft.counters.memberSeq += 1;
-  return `AVJ${draft.counters.memberSeq}`;
+  // New member codes are random and collision-checked. Existing codes are never rewritten.
+  // 64 bits of randomness makes accidental collisions extremely unlikely; the state check
+  // also prevents reuse of any code already present in the current transaction snapshot.
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const candidate = `AVJ${generateId('member').slice('member_'.length).toUpperCase()}`;
+    const userExists = draft.users.some((user) => user.memberCode.toUpperCase() === candidate);
+    const idExists = draft.userIds.some((node) => node.memberCode.toUpperCase() === candidate);
+    if (!userExists && !idExists) return candidate;
+  }
+  throw new Error('Could not generate a unique Member ID. Please try again.');
 }
 
 export function nextPaymentReference(draft: DatabaseState): string {
