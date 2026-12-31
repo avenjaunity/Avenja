@@ -164,17 +164,18 @@ export function AuthModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050B16]/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl">
+    <main className="min-h-screen w-full bg-[#07101F] px-4 py-8 sm:px-6">
+      <div className="mx-auto w-full max-w-2xl overflow-hidden rounded-xl border border-white/10 bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-[#07101F] px-6 py-4">
           <Logo tone="light" compact />
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
-            className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            aria-label="Back to website"
+            className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
+            <span>Back to website</span>
           </button>
         </div>
 
@@ -416,14 +417,25 @@ export function AuthModal({
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                   {adminSetupRequired ? 'Choose Strong Password (min. 10 chars)' : 'Password'}
                 </label>
-                <input
-                  type="password"
-                  required
-                  minLength={adminSetupRequired ? 10 : 1}
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-                />
+                <div className="relative">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={adminSetupRequired ? 10 : 1}
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 pr-11 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    aria-label={showPass ? 'Hide admin password' : 'Show admin password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
               {adminSetupRequired && (
                 <div>
@@ -449,6 +461,6 @@ export function AuthModal({
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
