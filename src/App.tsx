@@ -111,6 +111,37 @@ export default function App() {
     );
   }
 
+  if (authOpen) {
+    return (
+      <AuthModal
+        open={authOpen}
+        initialMode={authMode}
+        initialReferralCode={initialRefCode}
+        packages={bootstrap.packages}
+        adminSetupRequired={bootstrap.adminSetupRequired}
+        onClose={() => {
+          setAuthOpen(false);
+          if (window.location.pathname !== '/') window.history.replaceState({}, '', '/');
+        }}
+        onMemberAuthenticated={(user, _token, openBuyFlow) => {
+          setMemberUser(user);
+          setAdminUser(null);
+          setAuthOpen(false);
+          setDashboardSection(openBuyFlow ? 'buy-new-id' : 'dashboard');
+          setView('dashboard');
+          loadBootstrap();
+        }}
+        onAdminAuthenticated={(admin) => {
+          setAdminUser(admin);
+          setMemberUser(null);
+          setAuthOpen(false);
+          setView('admin');
+          loadBootstrap();
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <LandingPage
@@ -129,29 +160,6 @@ export default function App() {
         }}
       />
 
-      <AuthModal
-        open={authOpen}
-        initialMode={authMode}
-        initialReferralCode={initialRefCode}
-        packages={bootstrap.packages}
-        adminSetupRequired={bootstrap.adminSetupRequired}
-        onClose={() => setAuthOpen(false)}
-        onMemberAuthenticated={(user, _token, openBuyFlow) => {
-          setMemberUser(user);
-          setAdminUser(null);
-          setAuthOpen(false);
-          setDashboardSection(openBuyFlow ? 'buy-new-id' : 'dashboard');
-          setView('dashboard');
-          loadBootstrap();
-        }}
-        onAdminAuthenticated={(admin) => {
-          setAdminUser(admin);
-          setMemberUser(null);
-          setAuthOpen(false);
-          setView('admin');
-          loadBootstrap();
-        }}
-      />
     </>
   );
 }
