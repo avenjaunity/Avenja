@@ -44,6 +44,7 @@ import {
 import { Logo } from './Logo.tsx';
 import { QrCodeDisplay } from './QrCodeDisplay.tsx';
 import { GenealogyTree } from './GenealogyTree.tsx';
+import { SecurityCenter } from './SecurityCenter.tsx';
 
 type AdminModule =
   | 'dashboard'
@@ -67,6 +68,7 @@ type AdminModule =
   | 'transactions'
   | 'reports'
   | 'settings'
+  | 'security'
   | 'notifications'
   | 'support'
   | 'roles'
@@ -94,6 +96,7 @@ const ADMIN_NAV: Array<{ id: AdminModule; label: string; icon: React.ComponentTy
   { id: 'transactions', label: 'Transactions', icon: History },
   { id: 'reports', label: 'Reports', icon: FileText },
   { id: 'settings', label: 'Website & Plan Settings', icon: Settings },
+  { id: 'security', label: 'Security', icon: Shield },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'support', label: 'Support Tickets', icon: LifeBuoy },
   { id: 'roles', label: 'Admin Roles', icon: Shield },
@@ -1474,6 +1477,8 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
               ))}
             </div>
           )}
+
+          {mod === 'security' && <SecurityCenter />}
 
           {/* 20. WEBSITE & PLAN SETTINGS (ALL PERCENTAGES & THRESHOLDS CONFIGURABLE) */}
           {mod === 'settings' && (
