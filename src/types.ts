@@ -66,6 +66,7 @@ export interface MemberUser {
   mobile: string;
   email: string;
   walletAddress?: string;
+  walletQrImageDataUrl?: string;
   sponsorUserId: string | null;
   sponsorMemberCode: string | null;
   sponsorIdCode: string | null;
