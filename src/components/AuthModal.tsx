@@ -183,37 +183,6 @@ export function AuthModal({
 
         <div className="p-6">
           {/* Interactive mode switcher */}
-          {mode !== 'admin' && (
-            <div className="mb-6 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
-              {([
-                { id: 'login', label: 'Member Login' },
-                { id: 'register', label: 'Register' },
-              ] as const).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setMode(tab.id);
-                    setError(null);
-                  }}
-                  className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    mode === tab.id
-                      ? 'bg-white text-[#0B172A] shadow-sm'
-                      : 'text-slate-600 hover:text-[#0B172A]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
-              {error}
-            </div>
-          )}
-
           {mode === 'login' && (
             <form onSubmit={handleMemberLogin} className="space-y-4">
               <div>
