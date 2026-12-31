@@ -134,6 +134,7 @@ export function AuthModal({
           email,
           password,
           confirmPassword,
+          acceptedTerms,
           referralNumber,
           packageId,
         }),
@@ -373,6 +374,7 @@ export function AuthModal({
                   </select>
                 </div>
               </div>
+              <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" required checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5" /> I have read and accept the Terms &amp; Conditions.</label>
               <p className="text-xs text-slate-500">
                 Your position activates after you submit your BEP20 payment hash and an administrator verifies the transfer.
               </p>

@@ -381,6 +381,10 @@ export function createApiRouter() {
         res.status(400).json({ error: 'Passwords do not match.' });
         return;
       }
+      if (req.body?.acceptedTerms !== true) {
+        res.status(400).json({ error: 'Please accept the Terms & Conditions to create your account.' });
+        return;
+      }
 
       const result = await withTransaction((draft) => {
         const companyRoot = isCompanyMasterConfigured() ? ensureCompanyMasterRoot(draft) : null;
@@ -440,6 +444,7 @@ export function createApiRouter() {
           sponsorIdCode,
           role: 'member' as const,
           status: 'inactive' as const,
+          termsAcceptedAt: now,
           createdAt: now,
           updatedAt: now,
         };
