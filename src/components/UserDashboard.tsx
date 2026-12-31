@@ -144,6 +144,7 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
       setData(res);
       setProfName(res.user.fullName);
       setProfMobile(res.user.mobile);
+      setWithdrawAddress(res.user.walletAddress || '');
       if (res.myIds.length > 0 && !payTargetId) {
         const pending = res.myIds.find((i) => i.activationStatus === 'pending_payment');
         const chosen = pending || res.myIds[0];
@@ -272,6 +273,23 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
     }
   }
 
+  async function handleSaveWithdrawalAddress() {
+    setBanner(null);
+    setWithdrawBusy(true);
+    try {
+      await apiFetch('/api/member/wallet-address', {
+        method: 'PUT',
+        body: JSON.stringify({ walletAddress: withdrawAddress.trim(), payoutMethod: withdrawMethod }),
+      });
+      setBanner({ type: 'ok', text: 'Withdrawal wallet address saved securely to your member profile.' });
+      await loadDashboard();
+    } catch (err) {
+      setBanner({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save wallet address.' });
+    } finally {
+      setWithdrawBusy(false);
+    }
+  }
+
   async function handleWithdrawalRequest(e: React.FormEvent) {
     e.preventDefault();
     setBanner(null);
@@ -282,7 +300,6 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
         body: JSON.stringify({
           amount: Number(withdrawAmount),
           payoutMethod: withdrawMethod,
-          payoutAddress: withdrawAddress.trim(),
           note: withdrawNote.trim(),
         }),
       });
@@ -1379,15 +1396,21 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                     </select>
                   </label>
                   <label className="text-xs font-semibold text-slate-600 md:col-span-2">
-                    Wallet Address / Payout Details
-                    <input type="text" required maxLength={240} value={withdrawAddress} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your receiving wallet address or payout details" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+                    Your Saved Withdrawal Wallet Address
+                    <input type="text" maxLength={240} value={withdrawAddress} onChange={(e) => setWithdrawAddress(e.target.value)} placeholder="Enter your USDT BEP20 receiving address (0x...)" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                   </label>
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-3">
+                    <button type="button" disabled={withdrawBusy || !withdrawAddress.trim() || data.withdrawalRequests.some((w) => w.status === 'pending')} onClick={handleSaveWithdrawalAddress} className="rounded-lg border border-[#0B172A] px-4 py-2 text-xs font-semibold text-[#0B172A] disabled:opacity-50">
+                      {withdrawBusy ? 'Saving...' : 'Save Wallet Address'}
+                    </button>
+                    <span className="text-xs text-slate-500">Save your address first. Withdrawal requests use this saved address.</span>
+                  </div>
                   <label className="text-xs font-semibold text-slate-600 md:col-span-2">
                     Note (optional)
                     <input type="text" maxLength={300} value={withdrawNote} onChange={(e) => setWithdrawNote(e.target.value)} placeholder="Optional note for admin" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                   </label>
                   <div className="md:col-span-2">
-                    <button type="submit" disabled={withdrawBusy || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > data.wallet.availableBalance || data.withdrawalRequests.some((w) => w.status === 'pending')} className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="submit" disabled={withdrawBusy || !data.user.walletAddress || data.user.walletAddress !== withdrawAddress.trim() || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > data.wallet.availableBalance || data.withdrawalRequests.some((w) => w.status === 'pending')} className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
                       {withdrawBusy ? 'Submitting...' : 'Submit Withdrawal Request'}
                     </button>
                     {data.withdrawalRequests.some((w) => w.status === 'pending') && <p className="mt-2 text-xs text-amber-700">Your existing withdrawal request is awaiting admin review.</p>}
