@@ -65,6 +65,9 @@ export interface MemberUser {
   fullName: string;
   mobile: string;
   email: string;
+  address?: string;
+  panNumber?: string;
+  profileImageDataUrl?: string;
   walletAddress?: string;
   walletQrImageDataUrl?: string;
   sponsorUserId: string | null;
