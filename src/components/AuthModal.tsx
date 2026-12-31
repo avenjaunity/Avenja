@@ -13,6 +13,7 @@ interface AuthModalProps {
   initialReferralCode?: string;
   packages: PackageItem[];
   adminSetupRequired: boolean;
+  supportEmail: string;
   onClose: () => void;
   onMemberAuthenticated: (user: MemberUser, token: string, openBuyFlow?: boolean) => void;
   onAdminAuthenticated: (admin: AdminUser, token: string) => void;
@@ -24,6 +25,7 @@ export function AuthModal({
   initialReferralCode = '',
   packages,
   adminSetupRequired,
+  supportEmail,
   onClose,
   onMemberAuthenticated,
   onAdminAuthenticated,
@@ -249,6 +251,14 @@ export function AuthModal({
                     {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </div>
+              <div className="flex justify-end">
+                <a
+                  href={supportEmail ? `mailto:${encodeURIComponent(supportEmail)}?subject=${encodeURIComponent('Avenja member password reset request')}` : '#contact'}
+                  className="text-xs font-semibold text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
+                >
+                  Forgot Password? Contact Support
+                </a>
               </div>
               <button
                 type="submit"
