@@ -1210,6 +1210,10 @@ export function createApiRouter() {
     try {
       const fullName = sanitizeString(req.body?.fullName, 120);
       const mobile = sanitizeString(req.body?.mobile, 30);
+      const email = sanitizeString(req.body?.email, 254).toLowerCase();
+      const address = sanitizeString(req.body?.address, 300);
+      const panNumber = sanitizeString(req.body?.panNumber, 10).toUpperCase();
+      const profileImageDataUrl = req.body?.profileImageDataUrl === null ? null : req.body?.profileImageDataUrl;
       if (!fullName || fullName.length < 2) {
         res.status(400).json({ error: 'Full name is required.' });
         return;
@@ -1218,12 +1222,31 @@ export function createApiRouter() {
         res.status(400).json({ error: 'Enter a valid mobile number.' });
         return;
       }
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
+        res.status(400).json({ error: 'Enter a valid 10-character PAN number.' });
+        return;
+      }
+      if (profileImageDataUrl !== null && profileImageDataUrl !== undefined && !isValidImageDataUrl(profileImageDataUrl, 2 * 1024 * 1024)) {
+        res.status(400).json({ error: 'Profile photo must be PNG, JPG or WEBP and under 2 MB.' });
+        return;
+      }
 
       const updated = await withTransaction((draft) => {
         const user = draft.users.find((u) => u.id === req.session!.sub);
         if (!user) throw new Error('User not found.');
+        const emailOwner = draft.users.find((u) => u.id !== user.id && u.email.toLowerCase() === email)
+          || draft.admins.find((a) => a.email.toLowerCase() === email);
+        if (emailOwner) throw new Error('This email address is already registered to another account.');
         user.fullName = fullName;
         user.mobile = mobile;
+        user.email = email;
+        user.address = address;
+        user.panNumber = panNumber;
+        if (profileImageDataUrl !== undefined) user.profileImageDataUrl = profileImageDataUrl || undefined;
         user.updatedAt = new Date().toISOString();
         for (const node of draft.userIds.filter((i) => i.userId === user.id)) {
           node.memberName = fullName;
@@ -1231,7 +1254,12 @@ export function createApiRouter() {
         }
         return stripUser(user);
       });
-      res.json({ user: updated });
+      const refreshedToken = signSessionToken({
+        sub: req.session!.sub, role: 'member', email: updated.email, name: updated.fullName,
+        memberCode: updated.memberCode,
+      });
+      setSessionCookie(res, refreshedToken);
+      res.json({ user: updated, token: refreshedToken });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Profile update failed.' });
     }
