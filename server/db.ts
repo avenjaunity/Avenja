@@ -196,7 +196,7 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
       const result = await fn(snapshot);
       const collection = stateCollection;
       if (!collection) throw new Error('MongoDB is not initialized.');
-      await collection.replaceOne({ _id: 'global' }, { ...snapshot, _id: 'global' }, { upsert: true });
+      await collection.updateOne({ _id: 'global' }, { $set: snapshot });
       memoryState = snapshot;
       return result;
     } catch (err) {
