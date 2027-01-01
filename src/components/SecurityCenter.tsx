@@ -36,7 +36,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
   async function resetAuthenticator(event: React.FormEvent) {
     event.preventDefault();
     const identifier = resetIdentifier.trim();
-    if (!identifier || !window.confirm('Reset this account’s authenticator? It will be required to enroll again at next sign-in.')) return;
+    if (!identifier || !window.confirm('Reset this account’s authenticator? It can be enabled again from Security settings.')) return;
     setBusy(true);
     setMessage(null);
     try {
