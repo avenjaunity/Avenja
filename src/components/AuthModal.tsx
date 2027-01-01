@@ -284,7 +284,6 @@ export function AuthModal({
                   Forgot Password? Contact Support
                 </a>
               </div>
-              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
@@ -406,7 +405,6 @@ export function AuthModal({
               <p className="text-xs text-slate-500">
                 Your position activates after you submit your BEP20 payment hash and an administrator verifies the transfer.
               </p>
-              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
@@ -494,7 +492,6 @@ export function AuthModal({
                   />
                 </div>
               )}
-              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
@@ -504,6 +501,9 @@ export function AuthModal({
               </button>
             </form>
           )}
+          <div className="mt-4 flex min-h-[65px] justify-center" aria-label="Human verification">
+            <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
+          </div>
         </div>
       </div>
     </main>
