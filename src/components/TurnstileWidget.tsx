@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const SITE_KEY = '0x4AAAAAAHMT3yZddAql6s07';
 
@@ -24,43 +24,77 @@ interface TurnstileWidgetProps {
 export function TurnstileWidget({ onVerify }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const callbackRef = useRef(onVerify);
+  const [loadError, setLoadError] = useState('');
   callbackRef.current = onVerify;
 
   useEffect(() => {
     let widgetId: string | undefined;
     let cancelled = false;
+    let attempts = 0;
+
     const renderWidget = () => {
       if (cancelled || !containerRef.current || !window.turnstile || widgetId) return;
-      widgetId = window.turnstile.render(containerRef.current, {
-        sitekey: SITE_KEY,
-        theme: 'light',
-        callback: (token) => callbackRef.current(token),
-        'expired-callback': () => callbackRef.current(''),
-        'error-callback': () => callbackRef.current(''),
-      });
+      try {
+        widgetId = window.turnstile.render(containerRef.current, {
+          sitekey: SITE_KEY,
+          theme: 'light',
+          callback: (token) => {
+            setLoadError('');
+            callbackRef.current(token);
+          },
+          'expired-callback': () => callbackRef.current(''),
+          'error-callback': () => {
+            callbackRef.current('');
+            setLoadError('Cloudflare verification could not complete. Please refresh and try again.');
+          },
+        });
+      } catch {
+        setLoadError('Cloudflare verification could not load. Please check the Turnstile site configuration.');
+      }
     };
 
     let script = document.querySelector<HTMLScriptElement>('script[data-avenja-turnstile]');
-    if (window.turnstile) {
-      renderWidget();
-    } else if (script) {
-      script.addEventListener('load', renderWidget);
-    } else {
+    if (!window.turnstile && !script) {
       script = document.createElement('script');
       script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
       script.async = true;
       script.defer = true;
       script.dataset.avenjaTurnstile = 'true';
-      script.addEventListener('load', renderWidget);
+      script.onerror = () => setLoadError('Could not connect to Cloudflare verification. Check your connection or content blockers.');
       document.head.appendChild(script);
+    }
+
+    if (window.turnstile) {
+      renderWidget();
+    } else {
+      const pollId = window.setInterval(() => {
+        attempts += 1;
+        if (window.turnstile) {
+          window.clearInterval(pollId);
+          renderWidget();
+        } else if (attempts >= 100) {
+          window.clearInterval(pollId);
+          if (!cancelled) setLoadError('Cloudflare verification did not load. Please allow challenges.cloudflare.com and refresh.');
+        }
+      }, 100);
+
+      return () => {
+        cancelled = true;
+        window.clearInterval(pollId);
+        if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
+      };
     }
 
     return () => {
       cancelled = true;
-      script?.removeEventListener('load', renderWidget);
       if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
     };
   }, []);
 
-  return <div className="flex min-h-[65px] items-center" ref={containerRef} aria-label="Human verification" />;
+  return (
+    <div className="min-h-[65px]" aria-label="Human verification">
+      <div ref={containerRef} className="flex min-h-[65px] items-center" />
+      {loadError && <p role="alert" className="mt-1 text-xs font-medium text-red-700">{loadError}</p>}
+    </div>
+  );
 }
