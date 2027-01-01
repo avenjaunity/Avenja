@@ -1478,7 +1478,7 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
             </div>
           )}
 
-          {mod === 'security' && <SecurityCenter />}
+          {mod === 'security' && <SecurityCenter isSuperAdmin={admin.role === 'super_admin'} />}
 
           {/* 20. WEBSITE & PLAN SETTINGS (ALL PERCENTAGES & THRESHOLDS CONFIGURABLE) */}
           {mod === 'settings' && (
