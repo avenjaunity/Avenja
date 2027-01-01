@@ -43,7 +43,13 @@ export function AuthModal({
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsRequired, setTermsRequired] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
+  const turnstileTokenRef = useRef('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+
+  const handleTurnstileVerify = (token: string) => {
+    turnstileTokenRef.current = token;
+    setTurnstileToken(token);
+  };
 
   // Registration state
   const [fullName, setFullName] = useState('');
@@ -66,6 +72,7 @@ export function AuthModal({
   useEffect(() => {
     setMode(initialMode);
     setError(null);
+    turnstileTokenRef.current = '';
     setTurnstileToken('');
     setTurnstileResetKey((key) => key + 1);
   }, [initialMode, open]);
@@ -95,12 +102,13 @@ export function AuthModal({
   async function handleMemberLogin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!turnstileToken) { setError('Please complete the human verification.'); return; }
+    const verifiedToken = turnstileTokenRef.current;
+    if (!verifiedToken) { setError('Please complete the human verification.'); return; }
     setBusy(true);
     try {
       const res = await apiFetch<{ token?: string; user?: MemberUser; admin?: AdminUser; requiresAuthenticator?: boolean; requiresAuthenticatorSetup?: boolean; requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginEmail, password: loginPassword, acceptedTerms, turnstileToken }),
+        body: JSON.stringify({ email: loginEmail, password: loginPassword, acceptedTerms, turnstileToken: verifiedToken }),
       });
       if (!res.token) throw new Error('The server returned an invalid sign-in response.');
       setAuthToken(res.token);
@@ -117,6 +125,7 @@ export function AuthModal({
       else setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
       setBusy(false);
+      turnstileTokenRef.current = '';
       setTurnstileToken('');
       setTurnstileResetKey((key) => key + 1);
     }
@@ -129,7 +138,8 @@ export function AuthModal({
       setError('Passwords do not match.');
       return;
     }
-    if (!turnstileToken) { setError('Please complete the human verification.'); return; }
+    const verifiedToken = turnstileTokenRef.current;
+    if (!verifiedToken) { setError('Please complete the human verification.'); return; }
     setBusy(true);
     try {
       const res = await apiFetch<{ token?: string; user: MemberUser; requiresAuthenticatorSetup?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/register', {
@@ -143,7 +153,7 @@ export function AuthModal({
           acceptedTerms,
           referralNumber,
           packageId,
-          turnstileToken,
+          turnstileToken: verifiedToken,
         }),
       });
       if (!res.token) throw new Error('Account created but sign-in could not be completed. Please sign in again.');
@@ -161,7 +171,8 @@ export function AuthModal({
   async function handleAdminSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!turnstileToken) { setError('Please complete the human verification.'); return; }
+    const verifiedToken = turnstileTokenRef.current;
+    if (!verifiedToken) { setError('Please complete the human verification.'); return; }
     setBusy(true);
     try {
       if (adminSetupRequired) {
@@ -177,7 +188,7 @@ export function AuthModal({
             email: loginEmail,
             password: loginPassword,
             confirmPassword: adminConfirm,
-            turnstileToken,
+            turnstileToken: verifiedToken,
           }),
         });
         if (!res.requiresAdminAuthenticator || !res.challengeToken) throw new Error('Administrator authenticator setup could not be started.');
@@ -185,7 +196,7 @@ export function AuthModal({
       } else {
         const res = await apiFetch<{ token?: string; admin?: AdminUser; requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/admin/login', {
           method: 'POST',
-          body: JSON.stringify({ email: loginEmail, password: loginPassword, turnstileToken }),
+          body: JSON.stringify({ email: loginEmail, password: loginPassword, turnstileToken: verifiedToken }),
         });
         if (!res.token || !res.admin) throw new Error('Administrator sign-in response is incomplete.');
         setAuthToken(res.token);
@@ -273,7 +284,7 @@ export function AuthModal({
                   Forgot Password? Contact Support
                 </a>
               </div>
-              <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
+              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
