@@ -978,17 +978,19 @@ export function createApiRouter() {
         };
         draft.admins.push(admin);
         pushAudit(draft, 'super_admin', admin.id, admin.email, 'INITIAL_ADMIN_SETUP', 'Admin', admin.id, 'First-run Super Admin claimed.');
-        const token = signSessionToken({
-          sub: admin.id,
-          role: 'super_admin',
-          email: admin.email,
-          name: admin.fullName,
-        });
-        return { token, admin: stripAdmin(admin) };
+        return { admin: stripAdmin(admin) };
       });
 
-      setSessionCookie(res, result.token);
-      res.status(201).json(result);
+      const secret = generateAuthenticatorSecret();
+      const challengeToken = signSessionToken({
+        sub: result.admin.id, role: 'super_admin', email: result.admin.email, name: result.admin.fullName,
+        purpose: 'security_setup', totpSecret: secret,
+      }, 10 * 60 * 1000);
+      const authenticatorQrCode = await QRCode.toDataURL(
+        `otpauth://totp/AVENJAUNITY:${encodeURIComponent(result.admin.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`,
+        { width: 240, margin: 1 }
+      );
+      res.status(201).json({ requiresAdminAuthenticator: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret });
     } catch (err) {
       res.status(403).json({ error: err instanceof Error ? err.message : 'Admin setup failed.' });
     }
