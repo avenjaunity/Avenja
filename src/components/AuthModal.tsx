@@ -92,10 +92,15 @@ export function AuthModal({
     setError(null);
     setBusy(true);
     try {
-      const res = await apiFetch<{ token?: string; user?: MemberUser; admin?: AdminUser; requiresAuthenticator?: boolean; requiresAuthenticatorSetup?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/login', {
+      const res = await apiFetch<{ token?: string; user?: MemberUser; admin?: AdminUser; requiresAuthenticator?: boolean; requiresAuthenticatorSetup?: boolean; requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: loginEmail, password: loginPassword, acceptedTerms }),
       });
+      if (res.requiresAdminAuthenticator) {
+        if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
+        setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
+        return;
+      }
       if (res.requiresAuthenticator || res.requiresAuthenticatorSetup) {
         if (!res.challengeToken) throw new Error('Authenticator challenge is missing. Please try again.');
         setChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret, openBuyFlow: false });
