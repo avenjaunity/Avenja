@@ -70,8 +70,13 @@ export default function App() {
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
   }
 
-  function handleLogout() {
-    void apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+  async function handleLogout() {
+    try {
+      await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Logout could not be completed. Please try again.');
+      return;
+    }
     setAuthToken(null);
     setMemberUser(null);
     setAdminUser(null);
