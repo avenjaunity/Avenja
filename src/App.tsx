@@ -7,8 +7,71 @@ import { UserDashboard } from './components/UserDashboard.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
 
 type View = 'home' | 'dashboard' | 'admin';
+type CookieChoice = 'accepted' | 'rejected';
+
+function CookieConsent() {
+  const [choice, setChoice] = useState<CookieChoice | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('avenja_cookie_consent');
+      return saved === 'accepted' || saved === 'rejected' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+
+  function saveChoice(next: CookieChoice) {
+    try {
+      window.localStorage.setItem('avenja_cookie_consent', next);
+    } catch {
+      // Keep the selection for this page view if storage is unavailable.
+    }
+    setChoice(next);
+  }
+
+  if (choice) return null;
+
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-[100] border-t border-white/10 bg-[#07101F]/95 px-4 py-5 text-white shadow-[0_-12px_40px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:px-6">
+      <div className="mx-auto flex max-w-6xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold">Your Privacy Matters</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-300">
+            AVENJAUNITY uses essential cookies to keep the website secure and maintain your login session.
+            You can accept or reject optional cookies. Essential cookies remain active so the website can work properly.
+            Read our privacy policy for more information.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => saveChoice('rejected')}
+            className="rounded-lg border border-slate-500 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          >
+            Reject Optional
+          </button>
+          <button
+            type="button"
+            onClick={() => saveChoice('accepted')}
+            className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-300"
+          >
+            Accept All
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
+  return (
+    <>
+      <AppContent />
+      <CookieConsent />
+    </>
+  );
+}
+
+function AppContent() {
   const [bootstrap, setBootstrap] = useState<PublicBootstrap | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>('home');
@@ -43,7 +106,6 @@ export default function App() {
       })
       .catch(() => { /* No saved session; remain on the public landing page. */ });
 
-    // Detect referral link query parameter (?ref=AVJ100001) or route path
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
     if (ref) {
@@ -91,11 +153,7 @@ export default function App() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#07101F] p-6 text-center text-white">
         <h1 className="font-display text-2xl font-bold">AVENJAUNITY</h1>
         <p className="mt-3 max-w-md text-sm text-slate-300">{loadError}</p>
-        <button
-          type="button"
-          onClick={loadBootstrap}
-          className="mt-5 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
-        >
+        <button type="button" onClick={loadBootstrap} className="mt-5 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">
           Retry Connection
         </button>
       </div>
@@ -182,30 +240,25 @@ export default function App() {
   }
 
   return (
-    <>
-      <LandingPage
-        data={bootstrap}
-        onOpenAuth={openAuth}
-        onGoToPortal={() => setView(adminUser ? 'admin' : 'dashboard')}
-        authenticatedLabel={
-          adminUser ? 'Admin Console' : memberUser ? 'Open Dashboard' : null
-        }
-        onMemberAuthenticated={(user, token) => {
-          setMemberUser(user);
-          setAdminUser(null);
-          setDashboardSection('dashboard');
-          setView('dashboard');
-          loadBootstrap();
-        }}
-        onAdminAuthenticated={(admin) => {
-          setAdminUser(admin);
-          setMasterAdminToken(admin.id === 'env_company_master' ? getAuthToken() : null);
-          setMemberUser(null);
-          setView('admin');
-          loadBootstrap();
-        }}
-      />
-
-    </>
+    <LandingPage
+      data={bootstrap}
+      onOpenAuth={openAuth}
+      onGoToPortal={() => setView(adminUser ? 'admin' : 'dashboard')}
+      authenticatedLabel={adminUser ? 'Admin Console' : memberUser ? 'Open Dashboard' : null}
+      onMemberAuthenticated={(user) => {
+        setMemberUser(user);
+        setAdminUser(null);
+        setDashboardSection('dashboard');
+        setView('dashboard');
+        loadBootstrap();
+      }}
+      onAdminAuthenticated={(admin) => {
+        setAdminUser(admin);
+        setMasterAdminToken(admin.id === 'env_company_master' ? getAuthToken() : null);
+        setMemberUser(null);
+        setView('admin');
+        loadBootstrap();
+      }}
+    />
   );
 }
