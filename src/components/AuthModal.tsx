@@ -236,6 +236,10 @@ export function AuthModal({
               {error}
             </div>
           )}
+          <div className="mt-4 flex min-h-[65px] justify-center" aria-label="Human verification">
+            <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
+          </div>
+
           {/* Interactive mode switcher */}
           {mode === 'login' && (
             <form onSubmit={handleMemberLogin} className="space-y-4">
@@ -501,9 +505,6 @@ export function AuthModal({
               </button>
             </form>
           )}
-          <div className="mt-4 flex min-h-[65px] justify-center" aria-label="Human verification">
-            <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
-          </div>
         </div>
       </div>
     </main>
