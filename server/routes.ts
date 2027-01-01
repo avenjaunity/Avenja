@@ -59,6 +59,18 @@ function stripAdmin(admin: DatabaseState['admins'][number]) {
   return safe;
 }
 
+function stripFinanceUser(user: DatabaseState['users'][number]) {
+  const {
+    address: _address,
+    panNumber: _pan,
+    profileImageDataUrl: _photo,
+    walletAddress: _walletAddress,
+    walletQrImageDataUrl: _walletQr,
+    ...safe
+  } = stripUser(user);
+  return safe;
+}
+
 function extractBearer(req: Request): string | null {
   const auth = req.headers.authorization;
   if (auth?.startsWith('Bearer ')) return auth.slice(7).trim();
@@ -1840,7 +1852,7 @@ export function createApiRouter() {
         totalDirectFlash: supportOnly ? 0 : totalDirectFlash,
         totalRoiFlash: supportOnly ? 0 : totalRoiFlash,
       },
-      users: supportOnly ? [] : db.users.map(stripUser),
+      users: supportOnly ? [] : db.users.map((user) => req.session!.role === 'finance_admin' ? stripFinanceUser(user) : stripUser(user)),
       userIds: supportOnly ? [] : db.userIds,
       packages: supportOnly ? [] : [...db.packages].sort((a, b) => a.order - b.order),
       payments: supportOnly ? [] : db.payments,
