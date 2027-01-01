@@ -327,21 +327,41 @@ function ensureCompanyMasterRoot(draft: DatabaseState): UserIdEntity {
 }
 
 
-async function verifyTurnstileToken(token: unknown, remoteIp?: string): Promise<boolean> {
-  const secret = process.env.TURNSTILE_SECRET_KEY;
-  if (!secret || typeof token !== 'string' || !token.trim()) return false;
+async function verifyTurnstileToken(token: unknown, _remoteIp?: string): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!secret) {
+    console.error('[TURNSTILE] TURNSTILE_SECRET_KEY is missing or empty.');
+    return false;
+  }
+  if (typeof token !== 'string' || !token.trim()) {
+    console.error('[TURNSTILE] Request did not contain a verification token.');
+    return false;
+  }
   try {
-    const body = new URLSearchParams({ secret, response: token });
-    if (remoteIp) body.set('remoteip', remoteIp);
+    // Do not send req.ip here: behind Render's proxy it may not be the visitor IP.
+    // Cloudflare treats remoteip as optional, and omitting it avoids false rejections.
+    const body = new URLSearchParams({ secret, response: token.trim() });
     const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
     });
-    if (!response.ok) return false;
-    const result = await response.json() as { success?: boolean };
-    return result.success === true;
-  } catch {
+    if (!response.ok) {
+      console.error('[TURNSTILE] Cloudflare Siteverify HTTP failure:', response.status);
+      return false;
+    }
+    const result = await response.json() as { success?: boolean; ['error-codes']?: string[]; hostname?: string };
+    if (result.success !== true) {
+      console.error('[TURNSTILE] Cloudflare rejected verification:', result['error-codes'] ?? ['unknown-error'], 'hostname:', result.hostname ?? 'unavailable');
+      return false;
+    }
+    if (result.hostname && result.hostname !== 'avenja.vercel.app') {
+      console.error('[TURNSTILE] Unexpected verification hostname:', result.hostname);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('[TURNSTILE] Siteverify request failed:', error instanceof Error ? error.message : 'unknown error');
     return false;
   }
 }
