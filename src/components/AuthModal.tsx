@@ -4,6 +4,7 @@ import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser, PackageItem } from '../types.ts';
 import { Logo } from './Logo.tsx';
 import { AuthenticatorChallenge } from './AuthenticatorChallenge.tsx';
+import { AdminAuthenticatorChallenge } from './AdminAuthenticatorChallenge.tsx';
 
 export type AuthMode = 'login' | 'register' | 'admin';
 
@@ -37,6 +38,7 @@ export function AuthModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [challenge, setChallenge] = useState<{ token: string; email: string; qrCode?: string; secret?: string; openBuyFlow: boolean } | null>(null);
+  const [adminChallenge, setAdminChallenge] = useState<{ token: string; email: string; qrCode?: string; secret?: string } | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsRequired, setTermsRequired] = useState(false);
 
@@ -171,10 +173,16 @@ export function AuthModal({
         setAuthToken(res.token);
         onAdminAuthenticated(res.admin, res.token);
       } else {
-        const res = await apiFetch<{ token: string; admin: AdminUser }>('/api/admin/login', {
+        const res = await apiFetch<{ token?: string; admin?: AdminUser; requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/admin/login', {
           method: 'POST',
           body: JSON.stringify({ email: loginEmail, password: loginPassword }),
         });
+        if (res.requiresAdminAuthenticator) {
+          if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
+          setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
+          return;
+        }
+        if (!res.token || !res.admin) throw new Error('Administrator sign-in response is incomplete.');
         setAuthToken(res.token);
         onAdminAuthenticated(res.admin, res.token);
       }
@@ -186,6 +194,7 @@ export function AuthModal({
   }
 
   if (challenge) return <AuthenticatorChallenge challengeToken={challenge.token} email={challenge.email} qrCode={challenge.qrCode} secret={challenge.secret} onAuthenticated={(user, token) => onMemberAuthenticated(user, token, challenge.openBuyFlow)} />;
+  if (adminChallenge) return <AdminAuthenticatorChallenge challengeToken={adminChallenge.token} email={adminChallenge.email} qrCode={adminChallenge.qrCode} secret={adminChallenge.secret} onAuthenticated={onAdminAuthenticated} />;
 
   return (
     <main className="min-h-screen w-full bg-[#07101F] px-0 py-0">
