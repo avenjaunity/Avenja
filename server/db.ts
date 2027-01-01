@@ -245,3 +245,62 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
 export function isMongoConfigured(): boolean {
   return Boolean(process.env.MONGODB_URI && process.env.MONGODB_URI.trim().length > 0);
 }
+
+
+type AuthRateLimitRecord = { _id: string; count: number; expiresAt: Date };
+let authRateLimitCollection: Collection<AuthRateLimitRecord> | null = null;
+let authRateLimitIndexReady: Promise<void> | null = null;
+
+/**
+ * Shared atomic rate limit counter. Stored separately from app_state so
+ * authentication traffic never rewrites the financial/member ledger document.
+ */
+export async function consumeAuthRateLimit(key: string, limit: number, windowMs: number): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
+  if (!mongoClient) throw new Error('MongoDB is not initialized.');
+  if (!authRateLimitCollection) {
+    authRateLimitCollection = mongoClient.db(process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity')
+      .collection<AuthRateLimitRecord>('auth_rate_limits');
+  }
+  if (!authRateLimitIndexReady) {
+    authRateLimitIndexReady = authRateLimitCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+      .then(() => undefined)
+      .catch((error) => { authRateLimitIndexReady = null; throw error; });
+  }
+  await authRateLimitIndexReady;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + windowMs);
+  const record = await authRateLimitCollection.findOneAndUpdate(
+    { _id: key },
+    [{
+      $set: {
+        count: {
+          $cond: [
+            { $gt: ['$expiresAt', now] },
+            { $add: [{ $ifNull: ['$count', 0] }, 1] },
+            1,
+          ],
+        },
+        expiresAt: {
+          $cond: [{ $gt: ['$expiresAt', now] }, '$expiresAt', expiresAt],
+        },
+      },
+    }],
+    { upsert: true, returnDocument: 'after' },
+  );
+  if (!record) throw new Error('Rate limit counter could not be confirmed.');
+  const allowed = record.count <= limit;
+  return {
+    allowed,
+    remaining: Math.max(0, limit - record.count),
+    retryAfterSeconds: Math.max(1, Math.ceil((record.expiresAt.getTime() - now.getTime()) / 1000)),
+  };
+}
+
+export async function resetAuthRateLimit(key: string): Promise<void> {
+  if (!mongoClient) throw new Error('MongoDB is not initialized.');
+  if (!authRateLimitCollection) {
+    authRateLimitCollection = mongoClient.db(process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity')
+      .collection<AuthRateLimitRecord>('auth_rate_limits');
+  }
+  await authRateLimitCollection.deleteOne({ _id: key });
+}
