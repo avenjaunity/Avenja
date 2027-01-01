@@ -215,7 +215,20 @@ export function withTransaction<T>(fn: (draft: DatabaseState) => T | Promise<T>)
         { $set: { ...snapshot, _revision: expectedRevision + 1 } },
       );
       if (write.matchedCount !== 1) {
-        throw new Error('Database state changed in another server process. This write was rejected to prevent overwriting newer data; retry the operation.');
+        // Refresh this process before returning a conflict. Without this reload, its
+        // in-memory revision remains stale and every later write from this instance
+        // would fail even after the other process has finished.
+        const latest = await collection.findOne({ _id: 'global' });
+        if (latest) {
+          const { _id: _ignored, _revision, ...latestState } = latest as DatabaseState & { _id: string; _revision?: number };
+          stateRevision = Number.isSafeInteger(_revision) && (_revision as number) >= 0 ? (_revision as number) : 0;
+          memoryState = {
+            ...latestState,
+            withdrawalRequests: Array.isArray(latestState.withdrawalRequests) ? latestState.withdrawalRequests : [],
+            authenticatorFactors: Array.isArray(latestState.authenticatorFactors) ? latestState.authenticatorFactors : [],
+          } as DatabaseState;
+        }
+        throw new Error('Database state changed in another server process. Latest data has been reloaded safely; please retry this operation.');
       }
       stateRevision = expectedRevision + 1;
       memoryState = snapshot;
