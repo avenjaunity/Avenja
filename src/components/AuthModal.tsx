@@ -96,11 +96,6 @@ export function AuthModal({
         method: 'POST',
         body: JSON.stringify({ email: loginEmail, password: loginPassword, acceptedTerms }),
       });
-      if (res.requiresAdminAuthenticator) {
-        if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
-        setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
-        return;
-      }
       if (!res.token) throw new Error('The server returned an invalid sign-in response.');
       setAuthToken(res.token);
       if (res.admin) {
@@ -178,11 +173,6 @@ export function AuthModal({
           method: 'POST',
           body: JSON.stringify({ email: loginEmail, password: loginPassword }),
         });
-        if (res.requiresAdminAuthenticator) {
-          if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
-          setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
-          return;
-        }
         if (!res.token || !res.admin) throw new Error('Administrator sign-in response is incomplete.');
         setAuthToken(res.token);
         onAdminAuthenticated(res.admin, res.token);
