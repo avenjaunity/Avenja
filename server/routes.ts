@@ -129,6 +129,7 @@ const adminOtpRateLimit = authRateLimit('admin-authenticator', 6, 10 * 60 * 1000
   const token = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
   return verifySessionToken(token)?.sub || 'invalid-challenge';
 });
+const memberAuthenticatorDisableRateLimit = authRateLimit('member-authenticator-disable', 6, 10 * 60 * 1000, (req) => req.session?.sub || 'unknown-member');
 
 async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const rawToken = extractBearer(req);
@@ -929,7 +930,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/security/disable', requireMember, memberOtpRateLimit, async (req, res) => {
+  router.post('/auth/security/disable', requireMember, memberAuthenticatorDisableRateLimit, async (req, res) => {
     const code = sanitizeString(req.body?.code, 6);
     if (!/^\d{6}$/.test(code)) {
       res.status(400).json({ error: 'Enter the current 6-digit authenticator code.' });
@@ -950,8 +951,8 @@ export function createApiRouter() {
         const current = draft.users.find((entry) => entry.id === req.session!.sub);
         if (!current?.authenticatorSecretEncrypted) throw new Error('Authenticator state changed. Refresh and try again.');
         delete current.authenticatorSecretEncrypted;
+        pushAudit(draft, 'member', current.id, current.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', current.id, 'Member disabled authenticator after code verification.');
       });
-      pushAudit(readDb(), 'member', req.session!.sub, user.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', user.id, 'Member disabled authenticator after code verification.');
       res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Enable it again before your next withdrawal.' });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to disable authenticator.' });
