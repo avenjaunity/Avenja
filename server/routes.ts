@@ -814,6 +814,38 @@ export function createApiRouter() {
     }
   });
 
+  // Super Admin controlled authenticator reset. The target must enroll again at next sign-in.
+  router.post('/admin/security/authenticator/reset', requireAdminRoles('super_admin'), async (req, res) => {
+    const accountType = req.body?.accountType === 'admin' ? 'admin' : req.body?.accountType === 'member' ? 'member' : '';
+    const identifier = sanitizeString(req.body?.identifier, 160).trim();
+    if (!accountType || !identifier) {
+      res.status(400).json({ error: 'Choose an account type and enter its account ID, member code, or email.' });
+      return;
+    }
+    try {
+      const result = await withTransaction((draft) => {
+        if (accountType === 'member') {
+          const user = draft.users.find((entry) => entry.id === identifier || entry.memberCode.toLowerCase() === identifier.toLowerCase() || entry.email.toLowerCase() === identifier.toLowerCase());
+          if (!user) throw new Error('Member account not found.');
+          if (!user.authenticatorSecretEncrypted) throw new Error('This member has no linked authenticator to reset.');
+          delete user.authenticatorSecretEncrypted;
+          pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'MEMBER_AUTHENTICATOR_RESET', 'MemberSecurity', user.memberCode, 'Authenticator reset by Super Admin; member must enroll again at next sign-in.');
+          return { account: user.memberCode, type: 'member' };
+        }
+        const admin = draft.admins.find((entry) => entry.id === identifier || entry.email.toLowerCase() === identifier.toLowerCase());
+        if (!admin) throw new Error('Administrator account not found.');
+        const index = draft.authenticatorFactors.findIndex((factor) => factor.accountId === admin.id && factor.role === admin.role);
+        if (index < 0) throw new Error('This administrator has no linked authenticator to reset.');
+        draft.authenticatorFactors.splice(index, 1);
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', admin.email, 'Authenticator reset by Super Admin; administrator must enroll again at next sign-in.');
+        return { account: admin.email, type: 'admin' };
+      });
+      res.json({ ok: true, ...result, message: 'Authenticator reset. The account must enroll a new authenticator at next sign-in.' });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Authenticator reset failed.' });
+    }
+  });
+
   router.get('/auth/security/status', requireAuth, (req, res) => {
     const db = readDb();
     const session = req.session!;
