@@ -12,12 +12,14 @@ interface SetupResponse {
   authenticatorSecret: string;
 }
 
-export function SecurityCenter() {
+export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolean }) {
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [setup, setSetup] = useState<SetupResponse | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [resetType, setResetType] = useState<'member' | 'admin'>('member');
+  const [resetIdentifier, setResetIdentifier] = useState('');
 
   async function loadStatus() {
     try {
@@ -29,6 +31,26 @@ export function SecurityCenter() {
   }
 
   useEffect(() => { void loadStatus(); }, []);
+
+  async function resetAuthenticator(event: React.FormEvent) {
+    event.preventDefault();
+    const identifier = resetIdentifier.trim();
+    if (!identifier || !window.confirm('Reset this account’s authenticator? It will be required to enroll again at next sign-in.')) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await apiFetch<{ message: string }>('/api/admin/security/authenticator/reset', {
+        method: 'POST',
+        body: JSON.stringify({ accountType: resetType, identifier }),
+      });
+      setMessage({ type: 'ok', text: result.message });
+      setResetIdentifier('');
+    } catch (err) {
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Authenticator reset failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function beginSetup() {
     setBusy(true);
@@ -93,6 +115,21 @@ export function SecurityCenter() {
           {status?.enabled && <p className="mt-4 text-xs text-slate-500">This authenticator is already linked. Existing security credentials will not be replaced from this screen.</p>}
         </div>
       </div>
+
+      {isSuperAdmin && (
+        <div className="rounded-xl border border-amber-200 bg-white p-6">
+          <h3 className="font-display text-base font-bold text-[#0B172A]">Administrator authenticator reset</h3>
+          <p className="mt-1 text-sm text-slate-600">Super Admin can reset a member or administrator authenticator if the user loses access to their authenticator app. The account will be required to enroll again at next sign-in.</p>
+          <form onSubmit={resetAuthenticator} className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <select value={resetType} onChange={(event) => setResetType(event.target.value as 'member' | 'admin')} className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm">
+              <option value="member">Member</option>
+              <option value="admin">Administrator</option>
+            </select>
+            <input value={resetIdentifier} onChange={(event) => setResetIdentifier(event.target.value)} required maxLength={160} placeholder={resetType === 'member' ? 'Member ID, member code, or email' : 'Admin ID or email'} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
+            <button type="submit" disabled={busy || !resetIdentifier.trim()} className="rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Please wait…' : 'Reset authenticator'}</button>
+          </form>
+        </div>
+      )}
 
       {message && <div role="status" className={`rounded-lg border p-3 text-sm ${message.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</div>}
 
