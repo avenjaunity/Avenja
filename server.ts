@@ -9,6 +9,8 @@ async function startServer() {
   await initializeDatabase();
   const app = express();
   const port = Number(process.env.PORT) || 3000;
+  // Render terminates TLS at one trusted reverse proxy; use its client IP for rate limits.
+  app.set('trust proxy', 1);
 
   // Allow reasonable payload size for base64 BEP20 payment screenshots & QR uploads (validated strictly server-side)
   app.use(express.json({ limit: '5mb' }));
