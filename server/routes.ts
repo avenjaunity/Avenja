@@ -833,12 +833,14 @@ export function createApiRouter() {
           return { account: user.memberCode, type: 'member' };
         }
         const admin = draft.admins.find((entry) => entry.id === identifier || entry.email.toLowerCase() === identifier.toLowerCase());
-        if (!admin) throw new Error('Administrator account not found.');
-        const index = draft.authenticatorFactors.findIndex((factor) => factor.accountId === admin.id && factor.role === admin.role);
+        const accountId = admin?.id || (identifier === 'env_super_admin' || identifier === 'env_company_master' ? identifier : '');
+        if (!accountId) throw new Error('Administrator account not found.');
+        const index = draft.authenticatorFactors.findIndex((factor) => factor.accountId === accountId && (!admin || factor.role === admin.role));
         if (index < 0) throw new Error('This administrator has no linked authenticator to reset.');
         draft.authenticatorFactors.splice(index, 1);
-        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', admin.email, 'Authenticator reset by Super Admin; administrator must enroll again at next sign-in.');
-        return { account: admin.email, type: 'admin' };
+        const accountLabel = admin?.email || accountId;
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', accountLabel, 'Authenticator reset by Super Admin; administrator must enroll again at next sign-in.');
+        return { account: accountLabel, type: 'admin' };
       });
       res.json({ ok: true, ...result, message: 'Authenticator reset. The account must enroll a new authenticator at next sign-in.' });
     } catch (err) {
