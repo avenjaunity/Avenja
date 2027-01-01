@@ -827,13 +827,22 @@ export function createApiRouter() {
           pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'MEMBER_AUTHENTICATOR_RESET', 'MemberSecurity', user.memberCode, 'Authenticator reset by Super Admin; member must enroll again at next sign-in.');
           return { account: user.memberCode, type: 'member' };
         }
-        const admin = draft.admins.find((entry) => entry.id === identifier || entry.email.toLowerCase() === identifier.toLowerCase());
-        const accountId = admin?.id || (identifier === 'env_super_admin' || identifier === 'env_company_master' ? identifier : '');
-        if (!accountId) throw new Error('Administrator account not found.');
-        const index = draft.authenticatorFactors.findIndex((factor) => factor.accountId === accountId && (!admin || factor.role === admin.role));
+        const normalizedIdentifier = identifier.toLowerCase();
+        const admin = draft.admins.find((entry) => entry.id.toLowerCase() === normalizedIdentifier || entry.email.toLowerCase() === normalizedIdentifier);
+        const companyMasterEmail = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
+        const envSuperAdminEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+        const envAccountId = identifier === 'env_super_admin' || (envSuperAdminEmail && normalizedIdentifier === envSuperAdminEmail)
+          ? 'env_super_admin'
+          : identifier === 'env_company_master' || (companyMasterEmail && normalizedIdentifier === companyMasterEmail)
+            ? 'env_company_master'
+            : '';
+        const accountId = admin?.id || envAccountId;
+        if (!accountId) throw new Error('Administrator account not found. Enter the administrator email or account ID.');
+        const accountRole = admin?.role || 'super_admin';
+        const index = draft.authenticatorFactors.findIndex((factor) => factor.accountId === accountId && factor.role === accountRole);
         if (index < 0) throw new Error('This administrator has no linked authenticator to reset.');
         draft.authenticatorFactors.splice(index, 1);
-        const accountLabel = admin?.email || accountId;
+        const accountLabel = admin?.email || (accountId === 'env_company_master' ? companyMasterEmail : envSuperAdminEmail) || accountId;
         pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', accountLabel, 'Authenticator reset by Super Admin; administrator may enable a new authenticator from Security settings.');
         return { account: accountLabel, type: 'admin' };
       });
