@@ -269,24 +269,37 @@ export async function consumeAuthRateLimit(key: string, limit: number, windowMs:
   await authRateLimitIndexReady;
   const now = new Date();
   const expiresAt = new Date(now.getTime() + windowMs);
-  const record = await authRateLimitCollection.findOneAndUpdate(
-    { _id: key },
-    [{
-      $set: {
-        count: {
-          $cond: [
-            { $gt: ['$expiresAt', now] },
-            { $add: [{ $ifNull: ['$count', 0] }, 1] },
-            1,
-          ],
-        },
-        expiresAt: {
-          $cond: [{ $gt: ['$expiresAt', now] }, '$expiresAt', expiresAt],
-        },
+  const updatePipeline = [{
+    $set: {
+      count: {
+        $cond: [
+          { $gt: ['$expiresAt', now] },
+          { $add: [{ $ifNull: ['$count', 0] }, 1] },
+          1,
+        ],
       },
-    }],
-    { upsert: true, returnDocument: 'after' },
-  );
+      expiresAt: {
+        $cond: [{ $gt: ['$expiresAt', now] }, '$expiresAt', expiresAt],
+      },
+    },
+  }];
+  let record;
+  try {
+    record = await authRateLimitCollection.findOneAndUpdate(
+      { _id: key },
+      updatePipeline,
+      { upsert: true, returnDocument: 'after' },
+    );
+  } catch (error) {
+    // Concurrent first requests can race to create the same counter. The
+    // winner inserts it; retrying without upsert safely increments that row.
+    if ((error as { code?: number })?.code !== 11000) throw error;
+    record = await authRateLimitCollection.findOneAndUpdate(
+      { _id: key },
+      updatePipeline,
+      { returnDocument: 'after' },
+    );
+  }
   if (!record) throw new Error('Rate limit counter could not be confirmed.');
   const allowed = record.count <= limit;
   return {
