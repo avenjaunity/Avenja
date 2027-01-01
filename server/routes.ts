@@ -930,30 +930,51 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/security/disable', requireMember, memberAuthenticatorDisableRateLimit, async (req, res) => {
+  router.post('/auth/security/disable', requireAuth, memberAuthenticatorDisableRateLimit, async (req, res) => {
     const code = sanitizeString(req.body?.code, 6);
     if (!/^\d{6}$/.test(code)) {
       res.status(400).json({ error: 'Enter the current 6-digit authenticator code.' });
       return;
     }
+    const session = req.session!;
     try {
-      const user = readDb().users.find((entry) => entry.id === req.session!.sub);
-      if (!user?.authenticatorSecretEncrypted) {
+      if (session.role === 'member') {
+        const user = readDb().users.find((entry) => entry.id === session.sub);
+        if (!user?.authenticatorSecretEncrypted) {
+          res.status(409).json({ error: 'No authenticator is currently enabled.' });
+          return;
+        }
+        if (!verifyAuthenticatorCode(decryptAuthenticatorSecret(user.authenticatorSecretEncrypted), code)) {
+          res.status(401).json({ error: 'Invalid authenticator code. Authenticator was not disabled.' });
+          return;
+        }
+        await withTransaction((draft) => {
+          const current = draft.users.find((entry) => entry.id === session.sub);
+          if (!current?.authenticatorSecretEncrypted) throw new Error('Authenticator state changed. Refresh and try again.');
+          delete current.authenticatorSecretEncrypted;
+          pushAudit(draft, 'member', current.id, current.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', current.id, 'Member disabled authenticator after code verification.');
+        });
+        res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Enable it again before your next withdrawal.' });
+        return;
+      }
+
+      const factor = readDb().authenticatorFactors.find((entry) => entry.accountId === session.sub && entry.role === session.role);
+      if (!factor?.secretEncrypted) {
         res.status(409).json({ error: 'No authenticator is currently enabled.' });
         return;
       }
-      const secret = decryptAuthenticatorSecret(user.authenticatorSecretEncrypted);
-      if (!verifyAuthenticatorCode(secret, code)) {
+      if (!verifyAuthenticatorCode(decryptAuthenticatorSecret(factor.secretEncrypted), code)) {
         res.status(401).json({ error: 'Invalid authenticator code. Authenticator was not disabled.' });
         return;
       }
       await withTransaction((draft) => {
-        const current = draft.users.find((entry) => entry.id === req.session!.sub);
-        if (!current?.authenticatorSecretEncrypted) throw new Error('Authenticator state changed. Refresh and try again.');
-        delete current.authenticatorSecretEncrypted;
-        pushAudit(draft, 'member', current.id, current.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', current.id, 'Member disabled authenticator after code verification.');
+        const index = draft.authenticatorFactors.findIndex((entry) => entry.accountId === session.sub && entry.role === session.role);
+        if (index < 0) throw new Error('Authenticator state changed. Refresh and try again.');
+        draft.authenticatorFactors.splice(index, 1);
+        pushAudit(draft, session.role, session.sub, session.email, 'AUTHENTICATOR_DISABLED', 'Security', session.sub, 'Administrator disabled authenticator after code verification; re-enrollment is required at next sign-in.');
       });
-      res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Enable it again before your next withdrawal.' });
+      res.clearCookie('avenja_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+      res.json({ ok: true, enabled: false, requiresSignIn: true, message: 'Authenticator disabled. You have been signed out; enroll a new authenticator at your next sign-in.' });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to disable authenticator.' });
     }
