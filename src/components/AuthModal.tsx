@@ -101,11 +101,6 @@ export function AuthModal({
         setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
         return;
       }
-      if (res.requiresAuthenticator || res.requiresAuthenticatorSetup) {
-        if (!res.challengeToken) throw new Error('Authenticator challenge is missing. Please try again.');
-        setChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret, openBuyFlow: false });
-        return;
-      }
       if (!res.token) throw new Error('The server returned an invalid sign-in response.');
       setAuthToken(res.token);
       if (res.admin) {
@@ -146,8 +141,9 @@ export function AuthModal({
           packageId,
         }),
       });
-      if (!res.challengeToken) throw new Error('Authenticator setup could not be started. Please try again.');
-      setChallenge({ token: res.challengeToken, email, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret, openBuyFlow: true });
+      if (!res.token) throw new Error('Account created but sign-in could not be completed. Please sign in again.');
+      setAuthToken(res.token);
+      onMemberAuthenticated(res.user, res.token, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {

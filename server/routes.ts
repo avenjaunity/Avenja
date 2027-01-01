@@ -160,8 +160,8 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
       res.status(401).json({ error: 'This account is unavailable. Please sign in again or contact support.' });
       return;
     }
-    if (payload.sub !== COMPANY_MASTER_USER_ID && (!user.termsAcceptedAt || !user.authenticatorSecretEncrypted || payload.authenticatorVerified !== true)) {
-      res.status(401).json({ error: 'Your session needs renewed account verification. Please sign in and complete the required security checks.' });
+    if (payload.sub !== COMPANY_MASTER_USER_ID && !user.termsAcceptedAt) {
+      res.status(401).json({ error: 'Please accept the Terms & Conditions and sign in again.' });
       return;
     }
   } else if (payload.sub !== 'env_super_admin') {
@@ -631,11 +631,9 @@ export function createApiRouter() {
         return { user: stripUser(user), primaryId: userIdRecord };
       });
 
-      const secret = generateAuthenticatorSecret();
-      const challengeToken = signSessionToken({ sub: result.user.id, role: 'member', email: result.user.email, name: result.user.fullName, memberCode: result.user.memberCode, purpose: 'authenticator_setup', totpSecret: secret }, 10 * 60 * 1000);
-      const otpAuthUrl = `otpauth://totp/AVENJAUNITY:${encodeURIComponent(result.user.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`;
-      const authenticatorQrCode = await QRCode.toDataURL(otpAuthUrl, { width: 240, margin: 1 });
-      res.status(201).json({ ...result, requiresAuthenticatorSetup: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret });
+      const token = signSessionToken({ sub: result.user.id, role: 'member', email: result.user.email, name: result.user.fullName, memberCode: result.user.memberCode });
+      setSessionCookie(res, token);
+      res.status(201).json({ ...result, token });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
     }
@@ -696,16 +694,9 @@ export function createApiRouter() {
       user = db.users.find((u) => u.id === email || u.email.toLowerCase() === email) || user;
     }
 
-    if (user.authenticatorSecretEncrypted) {
-      const challengeToken = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode, purpose: 'authenticator_verify' }, 10 * 60 * 1000);
-      res.json({ requiresAuthenticator: true, challengeToken, user: stripUser(user) });
-      return;
-    }
-    const secret = generateAuthenticatorSecret();
-    const challengeToken = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode, purpose: 'authenticator_setup', totpSecret: secret }, 10 * 60 * 1000);
-    const otpAuthUrl = `otpauth://totp/AVENJAUNITY:${encodeURIComponent(user.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`;
-    const authenticatorQrCode = await QRCode.toDataURL(otpAuthUrl, { width: 240, margin: 1 });
-    res.json({ requiresAuthenticatorSetup: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret, user: stripUser(user) });
+    const token = signSessionToken({ sub: user.id, role: 'member', email: user.email, name: user.fullName, memberCode: user.memberCode });
+    setSessionCookie(res, token);
+    res.json({ token, user: stripUser(user) });
   });
 
 
@@ -935,6 +926,35 @@ export function createApiRouter() {
       res.json({ ok: true, enabled: true, message: 'Authenticator linked successfully.' });
     } catch (err) {
       res.status(409).json({ error: err instanceof Error ? err.message : 'Unable to save authenticator.' });
+    }
+  });
+
+  router.post('/auth/security/disable', requireMember, memberOtpRateLimit, async (req, res) => {
+    const code = sanitizeString(req.body?.code, 6);
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Enter the current 6-digit authenticator code.' });
+      return;
+    }
+    try {
+      const user = readDb().users.find((entry) => entry.id === req.session!.sub);
+      if (!user?.authenticatorSecretEncrypted) {
+        res.status(409).json({ error: 'No authenticator is currently enabled.' });
+        return;
+      }
+      const secret = decryptAuthenticatorSecret(user.authenticatorSecretEncrypted);
+      if (!verifyAuthenticatorCode(secret, code)) {
+        res.status(401).json({ error: 'Invalid authenticator code. Authenticator was not disabled.' });
+        return;
+      }
+      await withTransaction((draft) => {
+        const current = draft.users.find((entry) => entry.id === req.session!.sub);
+        if (!current?.authenticatorSecretEncrypted) throw new Error('Authenticator state changed. Refresh and try again.');
+        delete current.authenticatorSecretEncrypted;
+      });
+      pushAudit(readDb(), 'member', req.session!.sub, user.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', user.id, 'Member disabled authenticator after code verification.');
+      res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Enable it again before your next withdrawal.' });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to disable authenticator.' });
     }
   });
 
@@ -1310,6 +1330,7 @@ export function createApiRouter() {
       const request = await withTransaction((draft) => {
         const user = draft.users.find((u) => u.id === req.session!.sub);
         if (!user || user.status !== 'active') throw new Error('Only active member accounts can request withdrawals.');
+        if (!user.authenticatorSecretEncrypted) throw new Error('Enable an authenticator in Security Center before requesting a withdrawal.');
         const payoutAddress = sanitizeString(user.walletAddress, 240);
         if (!user.walletQrImageDataUrl) throw new Error('Upload and save your wallet QR screenshot before submitting a withdrawal request.');
         if (!payoutAddress) throw new Error('Save your withdrawal wallet address before submitting a request.');

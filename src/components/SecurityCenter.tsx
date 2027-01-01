@@ -16,6 +16,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [setup, setSetup] = useState<SetupResponse | null>(null);
   const [code, setCode] = useState('');
+  const [disableCode, setDisableCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [resetType, setResetType] = useState<'member' | 'admin'>('member');
@@ -61,6 +62,26 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
     } catch (err) {
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Could not start setup.' });
       await loadStatus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disableAuthenticator(event: React.FormEvent) {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(disableCode) || !window.confirm('Disable authenticator? Withdrawals will remain blocked until you enable it again.')) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await apiFetch<{ message: string }>('/api/auth/security/disable', {
+        method: 'POST',
+        body: JSON.stringify({ code: disableCode }),
+      });
+      setMessage({ type: 'ok', text: result.message });
+      setDisableCode('');
+      await loadStatus();
+    } catch (err) {
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Could not disable authenticator.' });
     } finally {
       setBusy(false);
     }
@@ -112,7 +133,15 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
               {busy ? 'Please wait…' : 'Set up authenticator'}
             </button>
           )}
-          {status?.enabled && <p className="mt-4 text-xs text-slate-500">This authenticator is already linked. Existing security credentials will not be replaced from this screen.</p>}
+          {status?.enabled && (
+            <form onSubmit={disableAuthenticator} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+              <p className="text-xs text-slate-600">To disable, verify a current code from your authenticator app. Withdrawals will be blocked until it is enabled again.</p>
+              <label className="block text-xs font-semibold text-slate-700">Current 6-digit code
+                <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={disableCode} onChange={(event) => setDisableCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center text-lg tracking-[0.35em]" placeholder="000000" />
+              </label>
+              <button type="submit" disabled={busy || disableCode.length !== 6} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">{busy ? 'Please wait…' : 'Disable authenticator'}</button>
+            </form>
+          )}
         </div>
       </div>
 
