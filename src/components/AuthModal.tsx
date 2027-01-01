@@ -236,9 +236,11 @@ export function AuthModal({
               {error}
             </div>
           )}
-          <div className="mt-4 flex min-h-[65px] justify-center" aria-label="Human verification">
-            <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
-          </div>
+          {mode !== 'register' && (
+            <div className="mt-4 flex min-h-[65px] justify-center" aria-label="Human verification">
+              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
+            </div>
+          )}
 
           {/* Interactive mode switcher */}
           {mode === 'login' && (
@@ -409,6 +411,9 @@ export function AuthModal({
               <p className="text-xs text-slate-500">
                 Your position activates after you submit your BEP20 payment hash and an administrator verifies the transfer.
               </p>
+              <div className="flex min-h-[65px] justify-center pt-1" aria-label="Human verification">
+                <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
+              </div>
               <button
                 type="submit"
                 disabled={busy}
