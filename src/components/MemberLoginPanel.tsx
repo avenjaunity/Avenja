@@ -38,11 +38,6 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         method: 'POST',
         body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms }),
       });
-      if (res.requiresAdminAuthenticator) {
-        if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
-        setAdminChallenge({ token: res.challengeToken, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
-        return;
-      }
       if (!res.token) throw new Error('Sign in response did not include a session token.');
       setAuthToken(res.token);
       if (res.admin) {
