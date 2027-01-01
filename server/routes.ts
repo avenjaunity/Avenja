@@ -830,7 +830,7 @@ export function createApiRouter() {
         const normalizedIdentifier = identifier.toLowerCase();
         const admin = draft.admins.find((entry) => entry.id.toLowerCase() === normalizedIdentifier || entry.email.toLowerCase() === normalizedIdentifier);
         const companyMasterEmail = (process.env.COMPANY_MASTER_EMAIL || '').trim().toLowerCase();
-        const envSuperAdminEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+        const envSuperAdminEmail = (process.env.ADMIN_EMAIL || 'admin@avenjaunity.com').trim().toLowerCase();
         const envAccountId = identifier === 'env_super_admin' || (envSuperAdminEmail && normalizedIdentifier === envSuperAdminEmail)
           ? 'env_super_admin'
           : identifier === 'env_company_master' || (companyMasterEmail && normalizedIdentifier === companyMasterEmail)
