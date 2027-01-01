@@ -975,6 +975,15 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                     </select>
                   </div>
 
+                  {payPurpose === 'upgrade' && selectedNode && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+                      <p className="font-bold">Important Upgrade Policy</p>
+                      <p className="mt-1">
+                        If you upgrade this ID to a higher package before its current cycle is completed, the previous investment amount and remaining cycle benefits will be replaced by the new package amount. Investments are not added together. For example, upgrading from $1,000 to $5,000 means the total investment for this ID becomes $5,000, not $6,000. Once the upgrade payment is approved, a new investment cycle starts.
+                      </p>
+                    </div>
+                  )}
+
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm">
                     <div className="flex justify-between">
                       <span className="text-slate-600">Exact Payable Amount</span>
