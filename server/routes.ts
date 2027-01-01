@@ -104,6 +104,11 @@ function authRateLimit(scope: string, limit: number, windowMs: number, identity:
 const memberLoginRateLimit = authRateLimit('member-login', 12, 15 * 60 * 1000, (req) => String(req.body?.email || ''));
 const adminLoginRateLimit = authRateLimit('admin-login', 8, 15 * 60 * 1000, (req) => String(req.body?.email || ''));
 const registrationRateLimit = authRateLimit('registration', 5, 60 * 60 * 1000);
+const publicContactRateLimit = authRateLimit('public-contact', 5, 60 * 60 * 1000);
+const securitySetupConfirmRateLimit = authRateLimit('security-setup-confirm', 6, 10 * 60 * 1000, (req) => {
+  const token = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+  return verifySessionToken(token)?.sub || 'invalid-challenge';
+});
 const memberOtpRateLimit = authRateLimit('member-authenticator', 6, 10 * 60 * 1000, (req) => {
   const token = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
   return verifySessionToken(token)?.sub || 'invalid-challenge';
@@ -336,7 +341,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/public/contact', async (req, res) => {
+  router.post('/public/contact', publicContactRateLimit, async (req, res) => {
     try {
       const fullName = sanitizeString(req.body?.fullName, 120);
       const email = sanitizeString(req.body?.email, 160).toLowerCase();
@@ -842,7 +847,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/security/confirm', requireAuth, async (req, res) => {
+  router.post('/auth/security/confirm', requireAuth, securitySetupConfirmRateLimit, async (req, res) => {
     const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
     const code = sanitizeString(req.body?.code, 6);
     const challenge = verifySessionToken(challengeToken);
