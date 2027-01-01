@@ -274,7 +274,6 @@ export function AuthModal({
                 </a>
               </div>
               <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
-              <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
               <button
                 type="submit"
                 disabled={busy}
@@ -484,6 +483,7 @@ export function AuthModal({
                   />
                 </div>
               )}
+              <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
               <button
                 type="submit"
                 disabled={busy}
