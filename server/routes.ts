@@ -1767,7 +1767,7 @@ export function createApiRouter() {
     });
   });
 
-  router.get('/admin/genealogy', requireAdminRoles('super_admin', 'support_admin'), (req, res) => {
+  router.get('/admin/genealogy', requireAdminRoles('super_admin'), (req, res) => {
     const db = readDb();
     const rootCode = sanitizeString(req.query.rootIdCode, 40).toUpperCase();
     const rootCandidates = db.userIds.filter((i) => i.parentIdCode === null);
