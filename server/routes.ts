@@ -276,7 +276,7 @@ export function createApiRouter() {
   router.get('/public/bootstrap', (_req, res) => {
     const db = readDb();
     res.json({
-      packages: [...db.packages].sort((a, b) => a.order - b.order),
+      packages: supportOnly ? [] : [...db.packages].sort((a, b) => a.order - b.order),
       settings: publicSettings(db),
       platformMetrics: {
         totalMembers: db.users.length,
@@ -1698,8 +1698,9 @@ export function createApiRouter() {
   });
 
   // ================= SUPER ADMIN ROUTES =================
-  router.get('/admin/dashboard', requireAdminRoles('super_admin', 'finance_admin', 'support_admin'), (_req, res) => {
+  router.get('/admin/dashboard', requireAdminRoles('super_admin', 'finance_admin', 'support_admin'), (req, res) => {
     const db = readDb();
+    const supportOnly = req.session!.role === 'support_admin';
     const totalBusiness = roundMoney(
       db.payments.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0)
     );
@@ -1740,28 +1741,28 @@ export function createApiRouter() {
         totalDirectFlash,
         totalRoiFlash,
       },
-      users: db.users.map(stripUser),
-      userIds: db.userIds,
+      users: supportOnly ? [] : db.users.map(stripUser),
+      userIds: supportOnly ? [] : db.userIds,
       packages: [...db.packages].sort((a, b) => a.order - b.order),
-      payments: db.payments,
-      referrals: db.referrals,
-      roiLedger: db.roiLedger,
-      commissionLedger: db.commissionLedger,
-      directIncome: db.directIncome,
-      levelIncome: db.levelIncome,
-      levelQualifications: db.levelQualifications,
-      rankAchievements: db.rankAchievements,
-      tokens: db.tokens,
-      wallets: db.wallets,
-      walletTransactions: db.walletTransactions,
-      withdrawalRequests: db.withdrawalRequests || [],
+      payments: supportOnly ? [] : db.payments,
+      referrals: supportOnly ? [] : db.referrals,
+      roiLedger: supportOnly ? [] : db.roiLedger,
+      commissionLedger: supportOnly ? [] : db.commissionLedger,
+      directIncome: supportOnly ? [] : db.directIncome,
+      levelIncome: supportOnly ? [] : db.levelIncome,
+      levelQualifications: supportOnly ? [] : db.levelQualifications,
+      rankAchievements: supportOnly ? [] : db.rankAchievements,
+      tokens: supportOnly ? [] : db.tokens,
+      wallets: supportOnly ? [] : db.wallets,
+      walletTransactions: supportOnly ? [] : db.walletTransactions,
+      withdrawalRequests: supportOnly ? [] : (db.withdrawalRequests || []),
       notifications: db.notifications.filter((n) => n.userId === 'ADMIN').slice(0, 80),
       supportTickets: db.supportTickets,
       contactInquiries: db.contactInquiries,
-      admins: db.admins.map(stripAdmin),
-      auditLogs: db.auditLogs.slice(0, 200),
-      settings: db.settings,
-      mongoCollections: MONGO_COLLECTIONS,
+      admins: supportOnly ? [] : db.admins.map(stripAdmin),
+      auditLogs: supportOnly ? [] : db.auditLogs.slice(0, 200),
+      settings: supportOnly ? { ...db.settings, bep20WalletAddress: '', bep20QrDataUrl: null, paymentInstructions: '', directReferralRates: [], roiLevelRates: [], levelUnlockTiers: [], ranks: [] } : db.settings,
+      mongoCollections: supportOnly ? [] : MONGO_COLLECTIONS,
       storageMode: getStorageMode(),
     });
   });
