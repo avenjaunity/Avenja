@@ -133,7 +133,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
               {busy ? 'Please wait…' : 'Set up authenticator'}
             </button>
           )}
-          {status?.enabled && (
+          {status?.enabled && status.role === 'member' && (
             <form onSubmit={disableAuthenticator} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
               <p className="text-xs text-slate-600">To disable, verify a current code from your authenticator app. Withdrawals will be blocked until it is enabled again.</p>
               <label className="block text-xs font-semibold text-slate-700">Current 6-digit code
@@ -141,6 +141,11 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
               </label>
               <button type="submit" disabled={busy || disableCode.length !== 6} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">{busy ? 'Please wait…' : 'Disable authenticator'}</button>
             </form>
+          )}
+          {status?.enabled && status.role !== 'member' && (
+            <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-amber-700">
+              Administrator authenticator protection is mandatory and cannot be disabled from this screen. Contact the Company Master if an administrator authenticator reset is required.
+            </p>
           )}
         </div>
       </div>
