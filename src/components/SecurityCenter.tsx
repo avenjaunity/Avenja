@@ -79,6 +79,11 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
       });
       setMessage({ type: 'ok', text: result.message });
       setDisableCode('');
+      if (status?.role !== 'member') {
+        window.alert(result.message);
+        window.location.reload();
+        return;
+      }
       await loadStatus();
     } catch (err) {
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Could not disable authenticator.' });
@@ -133,9 +138,9 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
               {busy ? 'Please wait…' : 'Set up authenticator'}
             </button>
           )}
-          {status?.enabled && status.role === 'member' && (
+          {status?.enabled && (
             <form onSubmit={disableAuthenticator} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-              <p className="text-xs text-slate-600">To disable, verify a current code from your authenticator app. Withdrawals will be blocked until it is enabled again.</p>
+              <p className="text-xs text-slate-600">{status.role === 'member' ? 'To disable, verify a current code from your authenticator app. Withdrawals will be blocked until it is enabled again.' : 'To disable, verify a current code from your authenticator app. You will be signed out and must enroll a new authenticator at your next administrator sign-in.'}</p>
               <label className="block text-xs font-semibold text-slate-700">Current 6-digit code
                 <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={disableCode} onChange={(event) => setDisableCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center text-lg tracking-[0.35em]" placeholder="000000" />
               </label>
