@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
-import { readDb, withTransaction, isMongoConfigured, getStorageMode, consumeAuthRateLimit } from './db.ts';
+import { readDb, withTransaction, isMongoConfigured, getStorageMode, consumeAuthRateLimit, revokeSessionToken, isSessionTokenRevoked } from './db.ts';
 import {
   generateId,
   generateAuthenticatorSecret,
@@ -113,10 +113,21 @@ const adminOtpRateLimit = authRateLimit('admin-authenticator', 6, 10 * 60 * 1000
   return verifySessionToken(token)?.sub || 'invalid-challenge';
 });
 
-function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const payload = verifySessionToken(extractBearer(req));
+async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const rawToken = extractBearer(req);
+  const payload = verifySessionToken(rawToken);
   if (!payload) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return;
+  }
+  try {
+    if (rawToken && await isSessionTokenRevoked(rawToken)) {
+      res.status(401).json({ error: 'This session has been signed out. Please sign in again.' });
+      return;
+    }
+  } catch (error) {
+    console.error('[AUTH] Session revocation check unavailable:', error);
+    res.status(503).json({ error: 'Authentication is temporarily unavailable. Please try again shortly.' });
     return;
   }
   const db = readDb();
@@ -876,7 +887,20 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/logout', (_req, res) => {
+  router.post('/auth/logout', async (req, res) => {
+    const rawToken = extractBearer(req);
+    if (rawToken) {
+      const payload = verifySessionToken(rawToken);
+      if (payload) {
+        try {
+          await revokeSessionToken(rawToken, payload.exp);
+        } catch (error) {
+          console.error('[AUTH] Session revocation failed:', error);
+          res.status(503).json({ error: 'Unable to securely end this session right now. Please try again.' });
+          return;
+        }
+      }
+    }
     res.clearCookie('avenja_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
     res.json({ ok: true });
   });
