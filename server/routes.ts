@@ -172,14 +172,6 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
       return;
     }
   }
-  const isAdminSession = payload.role !== 'member';
-  if (isAdminSession && !req.path.startsWith('/auth/security/')) {
-    const factor = db.authenticatorFactors.find((entry) => entry.accountId === payload.sub && entry.role === payload.role);
-    if (!factor || payload.authenticatorVerified !== true) {
-      res.status(401).json({ error: 'Administrator authenticator verification is required. Sign in again and complete the Security check.' });
-      return;
-    }
-  }
   req.session = payload;
   next();
 }
@@ -662,11 +654,10 @@ export function createApiRouter() {
             return;
           }
           const masterPayload = { sub: 'env_company_master', role: 'super_admin' as const, email: masterEmail, name: 'AVENJAUNITY Company Master', memberCode: COMPANY_MASTER_MEMBER_CODE };
-          const masterFactor = readDb().authenticatorFactors.find((entry) => entry.accountId === masterPayload.sub && entry.role === masterPayload.role);
-          const secret = masterFactor ? null : generateAuthenticatorSecret();
-          const challengeToken = signSessionToken({ ...masterPayload, purpose: masterFactor ? 'security_verify' : 'security_setup', ...(secret ? { totpSecret: secret } : {}) }, 10 * 60 * 1000);
-          const authenticatorQrCode = secret ? await QRCode.toDataURL(`otpauth://totp/AVENJAUNITY:${encodeURIComponent(masterEmail)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`, { width: 240, margin: 1 }) : undefined;
-          res.json({ requiresAdminAuthenticator: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret || undefined });
+          const token = signSessionToken(masterPayload);
+          setSessionCookie(res, token);
+          const admin = { id: masterPayload.sub, email: masterPayload.email, fullName: masterPayload.name, role: masterPayload.role, active: true };
+          res.json({ token, admin });
           return;
         }
       }
@@ -973,8 +964,7 @@ export function createApiRouter() {
         draft.authenticatorFactors.splice(index, 1);
         pushAudit(draft, session.role, session.sub, session.email, 'AUTHENTICATOR_DISABLED', 'Security', session.sub, 'Administrator disabled authenticator after code verification; re-enrollment is required at next sign-in.');
       });
-      res.clearCookie('avenja_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
-      res.json({ ok: true, enabled: false, requiresSignIn: true, message: 'Authenticator disabled. You have been signed out; enroll a new authenticator at your next sign-in.' });
+      res.json({ ok: true, enabled: false, message: 'Authenticator disabled successfully.' });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to disable authenticator.' });
     }
@@ -1176,17 +1166,21 @@ export function createApiRouter() {
       }
       adminPayload = { sub: admin.id, role: admin.role, email: admin.email, name: admin.fullName, exp: Date.now() + 10 * 60 * 1000 };
     }
-    const factor = readDb().authenticatorFactors.find((entry) => entry.accountId === adminPayload!.sub && entry.role === adminPayload!.role);
-    const secret = factor ? null : generateAuthenticatorSecret();
-    const challengeToken = signSessionToken({
+    const token = signSessionToken({
       sub: adminPayload.sub, role: adminPayload.role, email: adminPayload.email, name: adminPayload.name,
-      purpose: factor ? 'security_verify' : 'security_setup', ...(secret ? { totpSecret: secret } : {}),
-    }, 10 * 60 * 1000);
-    const authenticatorQrCode = secret ? await QRCode.toDataURL(
-      `otpauth://totp/AVENJAUNITY:${encodeURIComponent(adminPayload.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`,
-      { width: 240, margin: 1 }
-    ) : undefined;
-    res.json({ requiresAdminAuthenticator: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret || undefined });
+    });
+    setSessionCookie(res, token);
+    const admin = adminPayload.sub === 'env_super_admin'
+      ? { id: adminPayload.sub, email: adminPayload.email, fullName: adminPayload.name, role: adminPayload.role, active: true }
+      : (() => {
+          const current = readDb().admins.find((entry) => entry.id === adminPayload!.sub);
+          return current ? stripAdmin(current) : null;
+        })();
+    if (!admin) {
+      res.status(401).json({ error: 'Administrator account is no longer available.' });
+      return;
+    }
+    res.json({ token, admin });
   });
 
   // ================= MEMBER ROUTES =================
