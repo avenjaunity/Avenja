@@ -46,7 +46,7 @@ export function SecurityCenter() {
 
   async function confirmSetup(event: React.FormEvent) {
     event.preventDefault();
-    if (!setup || !/^\\d{6}$/.test(code)) return;
+    if (!setup || !/^\d{6}$/.test(code)) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -107,7 +107,7 @@ export function SecurityCenter() {
           </div>
           <form onSubmit={confirmSetup} className="mt-4 space-y-3">
             <label className="block text-sm font-semibold text-slate-700">6-digit authenticator code
-              <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={(event) => setCode(event.target.value.replace(/\\D/g, '').slice(0, 6))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-center text-xl tracking-[0.4em]" placeholder="000000" />
+              <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-center text-xl tracking-[0.4em]" placeholder="000000" />
             </label>
             <div className="flex flex-wrap gap-2">
               <button type="submit" disabled={busy || code.length !== 6} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Verifying…' : 'Verify and link'}</button>
