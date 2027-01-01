@@ -834,10 +834,10 @@ export function createApiRouter() {
         if (index < 0) throw new Error('This administrator has no linked authenticator to reset.');
         draft.authenticatorFactors.splice(index, 1);
         const accountLabel = admin?.email || accountId;
-        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', accountLabel, 'Authenticator reset by Super Admin; administrator must enroll again at next sign-in.');
+        pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'ADMIN_AUTHENTICATOR_RESET', 'AdminSecurity', accountLabel, 'Authenticator reset by Super Admin; administrator may enable a new authenticator from Security settings.');
         return { account: accountLabel, type: 'admin' };
       });
-      res.json({ ok: true, ...result, message: 'Authenticator reset. The account must enroll a new authenticator at next sign-in.' });
+      res.json({ ok: true, ...result, message: 'Authenticator reset. The account can enable a new authenticator from Security settings.' });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Authenticator reset failed.' });
     }
