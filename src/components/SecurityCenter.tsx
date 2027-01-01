@@ -154,7 +154,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
               <option value="member">Member</option>
               <option value="admin">Administrator</option>
             </select>
-            <input value={resetIdentifier} onChange={(event) => setResetIdentifier(event.target.value)} required maxLength={160} placeholder={resetType === 'member' ? 'Member ID, member code, or email' : 'Admin ID or email'} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
+            <input value={resetIdentifier} onChange={(event) => setResetIdentifier(event.target.value)} required maxLength={160} placeholder={resetType === 'member' ? 'Member ID, member code, or email' : 'Administrator email or account ID'} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
             <button type="submit" disabled={busy || !resetIdentifier.trim()} className="rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Please wait…' : 'Reset authenticator'}</button>
           </form>
         </div>
