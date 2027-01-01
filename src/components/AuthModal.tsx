@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser, PackageItem } from '../types.ts';
@@ -406,7 +406,7 @@ export function AuthModal({
               <p className="text-xs text-slate-500">
                 Your position activates after you submit your BEP20 payment hash and an administrator verifies the transfer.
               </p>
-              <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
+              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
@@ -494,7 +494,7 @@ export function AuthModal({
                   />
                 </div>
               )}
-              <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
+              <TurnstileWidget key={turnstileResetKey} onVerify={handleTurnstileVerify} />
               <button
                 type="submit"
                 disabled={busy}
