@@ -443,7 +443,7 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
-          {ADMIN_NAV.map((item) => {
+          {ADMIN_NAV.filter((item) => admin.role !== 'support_admin' || ['dashboard', 'support', 'security'].includes(item.id)).map((item) => {
             const Icon = item.icon;
             const active = mod === item.id;
             return (
