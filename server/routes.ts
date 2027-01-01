@@ -276,7 +276,7 @@ export function createApiRouter() {
   router.get('/public/bootstrap', (_req, res) => {
     const db = readDb();
     res.json({
-      packages: supportOnly ? [] : [...db.packages].sort((a, b) => a.order - b.order),
+      packages: [...db.packages].sort((a, b) => a.order - b.order),
       settings: publicSettings(db),
       platformMetrics: {
         totalMembers: db.users.length,
@@ -1730,7 +1730,7 @@ export function createApiRouter() {
         totalInvestmentIds: db.userIds.length,
         totalActiveIds: db.userIds.filter((i) => i.activationStatus === 'active').length,
         totalBusiness,
-        totalPayments: db.payments.length,
+        totalPayments: supportOnly ? 0 : db.payments.length,
         pendingPayments,
         approvedPayments,
         rejectedPayments,
@@ -1743,7 +1743,7 @@ export function createApiRouter() {
       },
       users: supportOnly ? [] : db.users.map(stripUser),
       userIds: supportOnly ? [] : db.userIds,
-      packages: [...db.packages].sort((a, b) => a.order - b.order),
+      packages: supportOnly ? [] : [...db.packages].sort((a, b) => a.order - b.order),
       payments: supportOnly ? [] : db.payments,
       referrals: supportOnly ? [] : db.referrals,
       roiLedger: supportOnly ? [] : db.roiLedger,
