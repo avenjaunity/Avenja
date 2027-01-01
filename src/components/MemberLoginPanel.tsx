@@ -3,6 +3,7 @@ import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser } from '../types.ts';
 import { AdminAuthenticatorChallenge } from './AdminAuthenticatorChallenge.tsx';
+import { TurnstileWidget } from './TurnstileWidget.tsx';
 
 interface MemberLoginPanelProps {
   supportEmail: string;
@@ -20,10 +21,16 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
   const [adminChallenge, setAdminChallenge] = useState<{ token: string; qrCode?: string; secret?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!turnstileToken) {
+      setError('Please complete the human verification.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await apiFetch<{
@@ -36,7 +43,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         authenticatorSecret?: string;
       }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms }),
+        body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms, turnstileToken }),
       });
       if (!res.token) throw new Error('Sign in response did not include a session token.');
       setAuthToken(res.token);
@@ -57,6 +64,8 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
       }
     } finally {
       setBusy(false);
+      setTurnstileToken('');
+      setTurnstileResetKey((key) => key + 1);
     }
   }
 
@@ -131,11 +140,15 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
           </a>
         </div>
 
+        <div className="flex justify-center py-1">
+          <TurnstileWidget key={turnstileResetKey} onVerify={setTurnstileToken} />
+        </div>
+
         {error && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>}
 
         <button
           type="submit"
-          disabled={busy || (termsRequired && !acceptedTerms)}
+          disabled={busy || !turnstileToken || (termsRequired && !acceptedTerms)}
           className="w-full rounded-lg bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? 'Signing In…' : 'Sign In'}
