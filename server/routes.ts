@@ -326,6 +326,26 @@ function ensureCompanyMasterRoot(draft: DatabaseState): UserIdEntity {
   return root;
 }
 
+
+async function verifyTurnstileToken(token: unknown, remoteIp?: string): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret || typeof token !== 'string' || !token.trim()) return false;
+  try {
+    const body = new URLSearchParams({ secret, response: token });
+    if (remoteIp) body.set('remoteip', remoteIp);
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    if (!response.ok) return false;
+    const result = await response.json() as { success?: boolean };
+    return result.success === true;
+  } catch {
+    return false;
+  }
+}
+
 export function createApiRouter() {
   const router = express.Router();
 
@@ -418,6 +438,10 @@ export function createApiRouter() {
   // ================= AUTHENTICATION =================
   router.post('/auth/register', registrationRateLimit, async (req, res) => {
     try {
+      if (!(await verifyTurnstileToken(req.body?.turnstileToken, req.ip))) {
+        res.status(403).json({ error: 'Human verification failed. Please try again.' });
+        return;
+      }
       const fullName = sanitizeString(req.body?.fullName, 120);
       const mobile = sanitizeString(req.body?.mobile, 30);
       const email = sanitizeString(req.body?.email, 160).toLowerCase();
@@ -633,6 +657,10 @@ export function createApiRouter() {
   });
 
   router.post('/auth/login', memberLoginRateLimit, async (req, res) => {
+    if (!(await verifyTurnstileToken(req.body?.turnstileToken, req.ip))) {
+      res.status(403).json({ error: 'Human verification failed. Please try again.' });
+      return;
+    }
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -1089,6 +1117,10 @@ export function createApiRouter() {
   // First-run one-time Super Admin claim (locks permanently once claimed or when ADMIN_PASSWORD env var is set)
   router.post('/admin/setup', async (req, res) => {
     try {
+      if (!(await verifyTurnstileToken(req.body?.turnstileToken, req.ip))) {
+        res.status(403).json({ error: 'Human verification failed. Please try again.' });
+        return;
+      }
       if (isEnvAdminConfigured() || isCompanyMasterConfigured()) {
         res.status(403).json({ error: 'Administrator credentials are managed via secure environment variables.' });
         return;
@@ -1149,6 +1181,10 @@ export function createApiRouter() {
   });
 
   router.post('/admin/login', adminLoginRateLimit, async (req, res) => {
+    if (!(await verifyTurnstileToken(req.body?.turnstileToken, req.ip))) {
+      res.status(403).json({ error: 'Human verification failed. Please try again.' });
+      return;
+    }
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!email || !password) {
