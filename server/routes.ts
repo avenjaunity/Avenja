@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import crypto from 'node:crypto';
 import QRCode from 'qrcode';
-import { readDb, withTransaction, isMongoConfigured, getStorageMode } from './db.ts';
+import { readDb, withTransaction, isMongoConfigured, getStorageMode, consumeAuthRateLimit } from './db.ts';
 import {
   generateId,
   generateAuthenticatorSecret,
@@ -76,6 +77,41 @@ function setSessionCookie(res: Response, token: string) {
 }
 
 const authenticatorAttempts = new Map<string, { startedAt: number; count: number }>();
+
+function authRateLimit(scope: string, limit: number, windowMs: number, identity: (req: Request) => string = (req) => '') {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const identityValue = identity(req).trim().toLowerCase();
+    const key = crypto.createHash('sha256').update([scope, ip, identityValue].join('|')).digest('hex');
+    try {
+      const result = await consumeAuthRateLimit(key, limit, windowMs);
+      res.setHeader('RateLimit-Limit', String(limit));
+      res.setHeader('RateLimit-Remaining', String(result.remaining));
+      res.setHeader('RateLimit-Reset', String(Math.ceil(Date.now() / 1000) + result.retryAfterSeconds));
+      if (!result.allowed) {
+        res.setHeader('Retry-After', String(result.retryAfterSeconds));
+        res.status(429).json({ error: 'Too many requests. Please wait before trying again.' });
+        return;
+      }
+      next();
+    } catch (error) {
+      console.error('[AUTH] Shared rate limiter unavailable:', error);
+      res.status(503).json({ error: 'Authentication is temporarily unavailable. Please try again shortly.' });
+    }
+  };
+}
+
+const memberLoginRateLimit = authRateLimit('member-login', 12, 15 * 60 * 1000, (req) => String(req.body?.email || ''));
+const adminLoginRateLimit = authRateLimit('admin-login', 8, 15 * 60 * 1000, (req) => String(req.body?.email || ''));
+const registrationRateLimit = authRateLimit('registration', 5, 60 * 60 * 1000);
+const memberOtpRateLimit = authRateLimit('member-authenticator', 6, 10 * 60 * 1000, (req) => {
+  const token = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+  return verifySessionToken(token)?.sub || 'invalid-challenge';
+});
+const adminOtpRateLimit = authRateLimit('admin-authenticator', 6, 10 * 60 * 1000, (req) => {
+  const token = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+  return verifySessionToken(token)?.sub || 'invalid-challenge';
+});
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const payload = verifySessionToken(extractBearer(req));
@@ -359,7 +395,7 @@ export function createApiRouter() {
   });
 
   // ================= AUTHENTICATION =================
-  router.post('/auth/register', async (req, res) => {
+  router.post('/auth/register', registrationRateLimit, async (req, res) => {
     try {
       const fullName = sanitizeString(req.body?.fullName, 120);
       const mobile = sanitizeString(req.body?.mobile, 30);
@@ -577,7 +613,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/login', async (req, res) => {
+  router.post('/auth/login', memberLoginRateLimit, async (req, res) => {
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -645,7 +681,7 @@ export function createApiRouter() {
   });
 
 
-  router.post('/auth/verify-authenticator', async (req, res) => {
+  router.post('/auth/verify-authenticator', memberOtpRateLimit, async (req, res) => {
     const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
     const code = sanitizeString(req.body?.code, 6);
     const challenge = verifySessionToken(challengeToken);
@@ -694,7 +730,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/verify-admin-authenticator', async (req, res) => {
+  router.post('/auth/verify-admin-authenticator', adminOtpRateLimit, async (req, res) => {
     const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
     const code = sanitizeString(req.body?.code, 6);
     const challenge = verifySessionToken(challengeToken);
@@ -996,7 +1032,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/admin/login', async (req, res) => {
+  router.post('/admin/login', adminLoginRateLimit, async (req, res) => {
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!email || !password) {
