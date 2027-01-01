@@ -107,6 +107,14 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
       return;
     }
   }
+  const isAdminSession = payload.role !== 'member';
+  if (isAdminSession && !req.path.startsWith('/auth/security/')) {
+    const factor = db.authenticatorFactors.find((entry) => entry.accountId === payload.sub && entry.role === payload.role);
+    if (!factor || payload.authenticatorVerified !== true) {
+      res.status(401).json({ error: 'Administrator authenticator verification is required. Sign in again and complete the Security check.' });
+      return;
+    }
+  }
   req.session = payload;
   next();
 }
@@ -590,24 +598,12 @@ export function createApiRouter() {
             res.status(503).json({ error: err instanceof Error ? err.message : 'Company Master root setup failed.' });
             return;
           }
-          const token = signSessionToken({
-            sub: 'env_company_master',
-            role: 'super_admin',
-            email: masterEmail,
-            name: 'AVENJAUNITY Company Master',
-            memberCode: COMPANY_MASTER_MEMBER_CODE,
-          });
-          setSessionCookie(res, token);
-          res.json({
-            token,
-            admin: {
-              id: 'env_company_master',
-              email: masterEmail,
-              fullName: 'AVENJAUNITY Company Master',
-              role: 'super_admin',
-              active: true,
-            },
-          });
+          const masterPayload = { sub: 'env_company_master', role: 'super_admin' as const, email: masterEmail, name: 'AVENJAUNITY Company Master', memberCode: COMPANY_MASTER_MEMBER_CODE };
+          const masterFactor = readDb().authenticatorFactors.find((entry) => entry.accountId === masterPayload.sub && entry.role === masterPayload.role);
+          const secret = masterFactor ? null : generateAuthenticatorSecret();
+          const challengeToken = signSessionToken({ ...masterPayload, purpose: masterFactor ? 'security_verify' : 'security_setup', ...(secret ? { totpSecret: secret } : {}) }, 10 * 60 * 1000);
+          const authenticatorQrCode = secret ? await QRCode.toDataURL(`otpauth://totp/AVENJAUNITY:${encodeURIComponent(masterEmail)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`, { width: 240, margin: 1 }) : undefined;
+          res.json({ requiresAdminAuthenticator: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret || undefined });
           return;
         }
       }
@@ -695,6 +691,74 @@ export function createApiRouter() {
       res.json({ token, user: stripUser(refreshed) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Authenticator verification failed.' });
+    }
+  });
+
+  router.post('/auth/verify-admin-authenticator', async (req, res) => {
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+    const code = sanitizeString(req.body?.code, 6);
+    const challenge = verifySessionToken(challengeToken);
+    if (!challenge || challenge.role === 'member' || !['security_setup', 'security_verify'].includes(challenge.purpose || '')) {
+      res.status(401).json({ error: 'Administrator authenticator challenge expired. Please sign in again.' });
+      return;
+    }
+    const key = `admin:${challenge.sub}`;
+    const now = Date.now();
+    const attempts = authenticatorAttempts.get(key);
+    if (attempts && now - attempts.startedAt < 10 * 60 * 1000 && attempts.count >= 5) {
+      res.status(429).json({ error: 'Too many incorrect codes. Please wait 10 minutes and try again.' });
+      return;
+    }
+    try {
+      const db = readDb();
+      const factor = db.authenticatorFactors.find((entry) => entry.accountId === challenge.sub && entry.role === challenge.role);
+      let secret = '';
+      if (challenge.purpose === 'security_setup') {
+        if (factor || !challenge.totpSecret) throw new Error('Authenticator state changed. Sign in again.');
+        secret = challenge.totpSecret;
+      } else {
+        if (!factor) throw new Error('Authenticator is not linked. Sign in again to set it up.');
+        secret = decryptAuthenticatorSecret(factor.secretEncrypted);
+      }
+      if (!verifyAuthenticatorCode(secret, code)) {
+        if (!attempts || now - attempts.startedAt >= 10 * 60 * 1000) authenticatorAttempts.set(key, { startedAt: now, count: 1 });
+        else attempts.count += 1;
+        res.status(401).json({ error: 'Invalid authenticator code. Check your app and try again.' });
+        return;
+      }
+      if (challenge.purpose === 'security_setup') {
+        await withTransaction((draft) => {
+          if (draft.authenticatorFactors.some((entry) => entry.accountId === challenge.sub && entry.role === challenge.role)) {
+            throw new Error('Authenticator is already linked. Existing security settings were preserved.');
+          }
+          draft.authenticatorFactors.push({
+            accountId: challenge.sub,
+            role: challenge.role as 'super_admin' | 'finance_admin' | 'support_admin',
+            secretEncrypted: encryptAuthenticatorSecret(secret),
+            enabledAt: new Date().toISOString(),
+          });
+          pushAudit(draft, challenge.role as 'super_admin' | 'finance_admin' | 'support_admin', challenge.sub, challenge.email, 'ADMIN_AUTHENTICATOR_ENABLED', 'AdminSecurity', challenge.sub, 'Administrator authenticator enrolled.');
+        });
+      }
+      authenticatorAttempts.delete(key);
+      const token = signSessionToken({
+        sub: challenge.sub, role: challenge.role, email: challenge.email, name: challenge.name,
+        memberCode: challenge.memberCode, authenticatorVerified: true,
+      });
+      setSessionCookie(res, token);
+      const admin = challenge.sub === 'env_super_admin' || challenge.sub === 'env_company_master'
+        ? { id: challenge.sub, email: challenge.email, fullName: challenge.name, role: challenge.role, active: true }
+        : (() => {
+            const current = readDb().admins.find((entry) => entry.id === challenge.sub);
+            return current ? stripAdmin(current) : null;
+          })();
+      if (!admin) {
+        res.status(401).json({ error: 'Administrator account is no longer available.' });
+        return;
+      }
+      res.json({ token, admin });
+    } catch (err) {
+      res.status(409).json({ error: err instanceof Error ? err.message : 'Authenticator verification failed.' });
     }
   });
 
@@ -930,7 +994,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/admin/login', (req, res) => {
+  router.post('/admin/login', async (req, res) => {
     const email = sanitizeString(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!email || !password) {
@@ -938,49 +1002,36 @@ export function createApiRouter() {
       return;
     }
 
-    // Configured process.env password takes precedence over any claimed fallback admin
+    let adminPayload: SessionPayload | null = null;
     if (isEnvAdminConfigured()) {
       const envEmail = (process.env.ADMIN_EMAIL || 'admin@avenjaunity.com').trim().toLowerCase();
       const envPassword = process.env.ADMIN_PASSWORD!.trim();
-      const emailMatch = email === envEmail;
-      const hashedEnv = hashPassword(envPassword);
-      if (emailMatch && verifyPassword(password, hashedEnv.hash, hashedEnv.salt)) {
-        const token = signSessionToken({
-          sub: 'env_super_admin',
-          role: 'super_admin',
-          email: envEmail,
-          name: 'Super Administrator',
-        });
-        setSessionCookie(res, token);
-        res.json({
-          token,
-          admin: {
-            id: 'env_super_admin',
-            email: envEmail,
-            fullName: 'Super Administrator',
-            role: 'super_admin',
-            active: true,
-          },
-        });
-        return;
+      if (email === envEmail) {
+        const hashedEnv = hashPassword(envPassword);
+        if (verifyPassword(password, hashedEnv.hash, hashedEnv.salt)) {
+          adminPayload = { sub: 'env_super_admin', role: 'super_admin', email: envEmail, name: 'Super Administrator', exp: Date.now() + 10 * 60 * 1000 };
+        }
       }
     }
-
-    const db = readDb();
-    const admin = db.admins.find((a) => a.email.toLowerCase() === email && a.active);
-    if (!admin || !verifyPassword(password, admin.passwordHash, admin.passwordSalt)) {
-      res.status(401).json({ error: 'Invalid administrator credentials.' });
-      return;
+    if (!adminPayload) {
+      const admin = readDb().admins.find((entry) => entry.email.toLowerCase() === email && entry.active);
+      if (!admin || !verifyPassword(password, admin.passwordHash, admin.passwordSalt)) {
+        res.status(401).json({ error: 'Invalid administrator credentials.' });
+        return;
+      }
+      adminPayload = { sub: admin.id, role: admin.role, email: admin.email, name: admin.fullName, exp: Date.now() + 10 * 60 * 1000 };
     }
-
-    const token = signSessionToken({
-      sub: admin.id,
-      role: admin.role,
-      email: admin.email,
-      name: admin.fullName,
-    });
-    setSessionCookie(res, token);
-    res.json({ token, admin: stripAdmin(admin) });
+    const factor = readDb().authenticatorFactors.find((entry) => entry.accountId === adminPayload!.sub && entry.role === adminPayload!.role);
+    const secret = factor ? null : generateAuthenticatorSecret();
+    const challengeToken = signSessionToken({
+      sub: adminPayload.sub, role: adminPayload.role, email: adminPayload.email, name: adminPayload.name,
+      purpose: factor ? 'security_verify' : 'security_setup', ...(secret ? { totpSecret: secret } : {}),
+    }, 10 * 60 * 1000);
+    const authenticatorQrCode = secret ? await QRCode.toDataURL(
+      `otpauth://totp/AVENJAUNITY:${encodeURIComponent(adminPayload.email)}?secret=${secret}&issuer=AVENJAUNITY&algorithm=SHA1&digits=6&period=30`,
+      { width: 240, margin: 1 }
+    ) : undefined;
+    res.json({ requiresAdminAuthenticator: true, challengeToken, authenticatorQrCode, authenticatorSecret: secret || undefined });
   });
 
   // ================= MEMBER ROUTES =================
