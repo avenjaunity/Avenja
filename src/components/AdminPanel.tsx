@@ -723,6 +723,8 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
                       <td className="px-4 py-3">
                         <button
                           type="button"
+                          aria-label={`${pkg.active ? 'Disable' : 'Activate'} ${pkg.name} package`}
+                          title={pkg.active ? 'Click to disable this package' : 'Click to activate this package'}
                           onClick={async () => {
                             await apiFetch(`/api/admin/packages/${pkg.id}`, {
                               method: 'PUT',
@@ -730,11 +732,15 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
                             });
                             await loadAdmin();
                           }}
-                          className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
-                            pkg.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          className={`inline-flex min-w-[116px] items-center justify-center gap-2 rounded-full border-2 px-3.5 py-2 text-xs font-bold shadow-sm transition-all duration-150 cursor-pointer hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+                            pkg.active
+                              ? 'border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 focus:ring-emerald-500'
+                              : 'border-rose-400 bg-rose-50 text-rose-700 hover:bg-rose-100 focus:ring-rose-400'
                           }`}
                         >
-                          {pkg.active ? 'Active' : 'Disabled'}
+                          <span className={`h-2.5 w-2.5 rounded-full ring-2 ring-white ${pkg.active ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                          {pkg.active ? 'ACTIVE' : 'DISABLED'}
+                          <span className="ml-0.5 text-[10px] font-medium opacity-60">↻</span>
                         </button>
                       </td>
                     </tr>
