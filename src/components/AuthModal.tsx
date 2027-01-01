@@ -166,7 +166,7 @@ export function AuthModal({
           setBusy(false);
           return;
         }
-        const res = await apiFetch<{ token: string; admin: AdminUser }>('/api/admin/setup', {
+        const res = await apiFetch<{ requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/admin/setup', {
           method: 'POST',
           body: JSON.stringify({
             fullName: adminName,
@@ -175,8 +175,8 @@ export function AuthModal({
             confirmPassword: adminConfirm,
           }),
         });
-        setAuthToken(res.token);
-        onAdminAuthenticated(res.admin, res.token);
+        if (!res.requiresAdminAuthenticator || !res.challengeToken) throw new Error('Administrator authenticator setup could not be started.');
+        setAdminChallenge({ token: res.challengeToken, email: loginEmail, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
       } else {
         const res = await apiFetch<{ token?: string; admin?: AdminUser; requiresAdminAuthenticator?: boolean; challengeToken?: string; authenticatorQrCode?: string; authenticatorSecret?: string }>('/api/admin/login', {
           method: 'POST',
