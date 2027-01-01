@@ -296,6 +296,42 @@ export async function consumeAuthRateLimit(key: string, limit: number, windowMs:
   };
 }
 
+type RevokedSessionRecord = { _id: string; expiresAt: Date };
+let revokedSessionCollection: Collection<RevokedSessionRecord> | null = null;
+let revokedSessionIndexReady: Promise<void> | null = null;
+
+function getRevokedSessionCollection(): Collection<RevokedSessionRecord> {
+  if (!mongoClient) throw new Error('MongoDB is not initialized.');
+  if (!revokedSessionCollection) {
+    revokedSessionCollection = mongoClient.db(process.env.MONGODB_DB_NAME?.trim() || 'avenjaunity')
+      .collection<RevokedSessionRecord>('session_revocations');
+  }
+  return revokedSessionCollection;
+}
+
+/** Store only a SHA-256 token fingerprint; raw session tokens are never persisted. */
+export async function revokeSessionToken(token: string, expiresAtMs: number): Promise<void> {
+  const collection = getRevokedSessionCollection();
+  if (!revokedSessionIndexReady) {
+    revokedSessionIndexReady = collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+      .then(() => undefined)
+      .catch((error) => { revokedSessionIndexReady = null; throw error; });
+  }
+  await revokedSessionIndexReady;
+  const tokenHash = (await import('node:crypto')).createHash('sha256').update(token).digest('hex');
+  await collection.updateOne(
+    { _id: tokenHash },
+    { $set: { expiresAt: new Date(expiresAtMs) } },
+    { upsert: true },
+  );
+}
+
+export async function isSessionTokenRevoked(token: string): Promise<boolean> {
+  const collection = getRevokedSessionCollection();
+  const tokenHash = (await import('node:crypto')).createHash('sha256').update(token).digest('hex');
+  return Boolean(await collection.findOne({ _id: tokenHash }, { projection: { _id: 1 } }));
+}
+
 export async function resetAuthRateLimit(key: string): Promise<void> {
   if (!mongoClient) throw new Error('MongoDB is not initialized.');
   if (!authRateLimitCollection) {
