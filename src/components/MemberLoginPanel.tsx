@@ -3,6 +3,7 @@ import { Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AdminUser, MemberUser } from '../types.ts';
 import { AuthenticatorChallenge } from './AuthenticatorChallenge.tsx';
+import { AdminAuthenticatorChallenge } from './AdminAuthenticatorChallenge.tsx';
 
 interface MemberLoginPanelProps {
   supportEmail: string;
@@ -18,6 +19,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsRequired, setTermsRequired] = useState(false);
   const [challenge, setChallenge] = useState<{ token: string; qrCode?: string; secret?: string } | null>(null);
+  const [adminChallenge, setAdminChallenge] = useState<{ token: string; qrCode?: string; secret?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,6 +34,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         admin?: AdminUser;
         requiresAuthenticator?: boolean;
         requiresAuthenticatorSetup?: boolean;
+        requiresAdminAuthenticator?: boolean;
         challengeToken?: string;
         authenticatorQrCode?: string;
         authenticatorSecret?: string;
@@ -39,6 +42,11 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
         method: 'POST',
         body: JSON.stringify({ email: loginId.trim(), password, acceptedTerms }),
       });
+      if (res.requiresAdminAuthenticator) {
+        if (!res.challengeToken) throw new Error('Administrator security challenge is missing. Please sign in again.');
+        setAdminChallenge({ token: res.challengeToken, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
+        return;
+      }
       if (res.requiresAuthenticator || res.requiresAuthenticatorSetup) {
         if (!res.challengeToken) throw new Error('Authenticator challenge is missing. Please try again.');
         setChallenge({ token: res.challengeToken, qrCode: res.authenticatorQrCode, secret: res.authenticatorSecret });
@@ -66,6 +74,7 @@ export function MemberLoginPanel({ supportEmail, onAuthenticated, onAdminAuthent
     }
   }
 
+  if (adminChallenge) return <AdminAuthenticatorChallenge challengeToken={adminChallenge.token} email={loginId.trim()} qrCode={adminChallenge.qrCode} secret={adminChallenge.secret} onAuthenticated={(admin, token) => { setAuthToken(token); onAdminAuthenticated(admin); }} />;
   if (challenge) return <AuthenticatorChallenge challengeToken={challenge.token} email={loginId.trim()} qrCode={challenge.qrCode} secret={challenge.secret} onAuthenticated={onAuthenticated} />;
 
   return (
