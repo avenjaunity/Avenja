@@ -1414,9 +1414,12 @@ export function createApiRouter() {
   router.post('/member/withdrawals', requireMember, async (req, res) => {
     try {
       const amount = roundMoney(Number(req.body?.amount));
+      const adminCharge = roundMoney(amount * 0.05);
+      const netAmount = roundMoney(amount - adminCharge);
       const payoutMethod = sanitizeString(req.body?.payoutMethod, 60);
       const memberNote = sanitizeString(req.body?.note, 300);
       if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid withdrawal amount greater than zero.');
+      if (netAmount <= 0) throw new Error('Withdrawal amount is too small after the 5% admin charge.');
       if (!payoutMethod) throw new Error('Payout method is required.');
       const request = await withTransaction((draft) => {
         const user = draft.users.find((u) => u.id === req.session!.sub);
@@ -1446,7 +1449,7 @@ export function createApiRouter() {
           unit: 'USD' as const,
           referenceId: id,
           status: 'pending' as const,
-          description: `Withdrawal request to ${payoutMethod}: ${payoutAddress}`,
+          description: `Withdrawal request ${amount.toFixed(2)} USD; 5% admin charge ${adminCharge.toFixed(2)} USD; net payout ${netAmount.toFixed(2)} USD to ${payoutMethod}: ${payoutAddress}`,
           createdAt: now,
         };
         wallet.availableBalance = roundMoney(wallet.availableBalance - amount);
@@ -1457,6 +1460,9 @@ export function createApiRouter() {
           userId: user.id,
           memberCode: user.memberCode,
           amount,
+          adminCharge,
+          netAmount,
+          adminChargePercent: 5,
           availableBalanceAtRequest: wallet.availableBalance,
           payoutMethod,
           payoutAddress,
@@ -1472,7 +1478,7 @@ export function createApiRouter() {
         draft.withdrawalRequests = draft.withdrawalRequests || [];
         draft.withdrawalRequests.unshift(record);
         pushNotification(draft, 'ADMIN', 'withdrawal_request', `Withdrawal request: ${user.memberCode}`, `${user.fullName} requested ${amount.toFixed(2)} USD via ${payoutMethod}.`, id);
-        pushNotification(draft, user.id, 'withdrawal_request', 'Withdrawal request submitted', `${amount.toFixed(2)} USD withdrawal request is pending admin review.`, id);
+        pushNotification(draft, user.id, 'withdrawal_request', 'Withdrawal request submitted — 5% admin charge', `Your requested amount is ${amount.toFixed(2)} USD. A 5% admin charge (${adminCharge.toFixed(2)} USD) applies, so your estimated payout is ${netAmount.toFixed(2)} USD after approval. The full requested amount is reserved while admin reviews your request.`, id);
         pushAudit(draft, 'member', user.id, user.memberCode, 'WITHDRAWAL_REQUEST', 'Withdrawal', id, `Requested ${amount.toFixed(2)} USD via ${payoutMethod}.`);
         return record;
       });
@@ -2240,8 +2246,8 @@ export function createApiRouter() {
         const wallet = ensureWallet(draft, request.userId, request.memberCode);
         wallet.totalDebited = roundMoney(wallet.totalDebited + request.amount);
         wallet.updatedAt = now;
-        pushNotification(draft, request.userId, 'withdrawal_approved', 'Withdrawal approved', `Your withdrawal request for ${request.amount.toFixed(2)} USD was approved. Please check the payout destination you supplied.`, request.id);
-        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'APPROVE_WITHDRAWAL', 'Withdrawal', request.id, `Approved ${request.amount.toFixed(2)} USD for ${request.memberCode}. Admin note: ${adminNote || 'None'}`);
+        pushNotification(draft, request.userId, 'withdrawal_approved', 'Withdrawal approved — admin charge applied', `Your gross withdrawal request of ${request.amount.toFixed(2)} USD was approved. 5% admin charge: ${roundMoney(request.adminCharge ?? request.amount * 0.05).toFixed(2)} USD. Net payout: ${roundMoney(request.netAmount ?? request.amount * 0.95).toFixed(2)} USD. Please check the payout destination you supplied.`, request.id);
+        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'APPROVE_WITHDRAWAL', 'Withdrawal', request.id, `Approved gross withdrawal ${request.amount.toFixed(2)} USD for ${request.memberCode}; 5% admin charge ${roundMoney(request.adminCharge ?? request.amount * 0.05).toFixed(2)} USD; net payout ${roundMoney(request.netAmount ?? request.amount * 0.95).toFixed(2)} USD. Admin note: ${adminNote || 'None'}`);
       });
       res.json({ ok: true });
     } catch (err) {
