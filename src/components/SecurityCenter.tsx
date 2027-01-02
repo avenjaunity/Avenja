@@ -72,7 +72,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
 
   async function disableAuthenticator(event: React.FormEvent) {
     event.preventDefault();
-    if (!/^\d{6}$/.test(disableCode) || !window.confirm('Disable authenticator? Withdrawals will remain blocked until you enable it again.')) return;
+    if (!/^\d{6}$/.test(disableCode) || !window.confirm('Disable authenticator? Withdrawals will be blocked for 24 hours from this security change.')) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -146,7 +146,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
           )}
           {status?.enabled && (
             <form onSubmit={disableAuthenticator} className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-              <p className="text-xs text-slate-600">{status.role === 'member' ? 'To disable, verify a current code from your authenticator app. Withdrawals will be blocked until it is enabled again.' : 'To disable, verify a current code from your authenticator app.'}</p>
+              <p className="text-xs text-slate-600">{status.role === 'member' ? 'To disable, verify a current code from your authenticator app. Withdrawals will be blocked for 24 hours after an authenticator change.' : 'To disable, verify a current code from your authenticator app.'}</p>
               <label className="block text-xs font-semibold text-slate-700">Current 6-digit code
                 <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={disableCode} onChange={(event) => setDisableCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center text-lg tracking-[0.35em]" placeholder="000000" />
               </label>
