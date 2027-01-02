@@ -5,6 +5,7 @@ interface SecurityStatus {
   enabled: boolean;
   role: string;
   method: string;
+  withdrawalBlockedUntil?: string | null;
 }
 interface SetupResponse {
   challengeToken: string;
@@ -19,6 +20,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
   const [disableCode, setDisableCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [securityPopup, setSecurityPopup] = useState<string | null>(null);
   const [resetType, setResetType] = useState<'member' | 'admin'>('member');
   const [resetIdentifier, setResetIdentifier] = useState('');
 
@@ -45,6 +47,7 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
         body: JSON.stringify({ accountType: resetType, identifier }),
       });
       setMessage({ type: 'ok', text: result.message });
+      if (result.type === 'member') setSecurityPopup('An administrator reset your authenticator. Withdrawals are blocked for 24 hours from this change.');
       setResetIdentifier('');
     } catch (err) {
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Authenticator reset failed.' });
@@ -73,11 +76,12 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
     setBusy(true);
     setMessage(null);
     try {
-      const result = await apiFetch<{ message: string }>('/api/auth/security/disable', {
+      const result = await apiFetch<{ message: string; withdrawalBlockedUntil?: string }>('/api/auth/security/disable', {
         method: 'POST',
         body: JSON.stringify({ code: disableCode }),
       });
       setMessage({ type: 'ok', text: result.message });
+      setSecurityPopup('Authenticator disabled. For your security, withdrawals are blocked for 24 hours from this change.');
       setDisableCode('');
       await loadStatus();
     } catch (err) {
@@ -93,11 +97,12 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
     setBusy(true);
     setMessage(null);
     try {
-      const result = await apiFetch<{ message: string }>('/api/auth/security/confirm', {
+      const result = await apiFetch<{ message: string; withdrawalBlockedUntil?: string | null }>('/api/auth/security/confirm', {
         method: 'POST',
         body: JSON.stringify({ challengeToken: setup.challengeToken, code }),
       });
       setMessage({ type: 'ok', text: result.message });
+      if (result.withdrawalBlockedUntil) setSecurityPopup('Your new Google Authenticator has been verified. Withdrawals are temporarily blocked for 24 hours from now. Other account features remain available.');
       setSetup(null);
       setCode('');
       await loadStatus();
@@ -110,6 +115,12 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
 
   return (
     <section className="max-w-3xl space-y-5">
+      {status?.withdrawalBlockedUntil && new Date(status.withdrawalBlockedUntil).getTime() > Date.now() && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <div className="font-bold">🔒 Withdrawal security hold is active</div>
+          <p className="mt-1">Your authenticator was changed recently. Withdrawals will be available after <strong>{new Date(status.withdrawalBlockedUntil).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</strong> (India time). Other account features are not affected.</p>
+        </div>
+      )}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex items-start gap-3">
           <div className="rounded-lg bg-emerald-50 p-3 text-emerald-700"><span className="text-xl">🔐</span></div>
@@ -162,6 +173,17 @@ export function SecurityCenter({ isSuperAdmin = false }: { isSuperAdmin?: boolea
 
       {message && <div role="status" className={`rounded-lg border p-3 text-sm ${message.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</div>}
 
+      {securityPopup && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="security-lock-title">
+          <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl">🔒</div>
+            <h3 id="security-lock-title" className="mt-3 text-center text-lg font-bold text-slate-900">24-hour withdrawal security lock</h3>
+            <p className="mt-3 text-center text-sm leading-6 text-slate-600">{securityPopup}</p>
+            <p className="mt-2 text-center text-xs text-slate-500">This security hold protects your funds against unauthorized authenticator changes.</p>
+            <button type="button" onClick={() => setSecurityPopup(null)} className="mt-5 w-full rounded-lg bg-[#0B172A] px-4 py-3 text-sm font-semibold text-white">I understand</button>
+          </div>
+        </div>
+      )}
       {setup && (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <h3 className="font-display text-base font-bold text-[#0B172A]">Scan and verify</h3>
