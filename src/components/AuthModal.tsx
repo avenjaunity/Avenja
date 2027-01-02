@@ -134,6 +134,10 @@ export function AuthModal({
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!acceptedTerms) {
+      setError('Please accept the Terms & Conditions to create your account.');
+      return;
+    }
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
