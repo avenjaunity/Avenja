@@ -1417,6 +1417,15 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                     Amount (USD)
                     <input type="number" min="0.01" max={data.wallet.availableBalance} step="0.01" required value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Enter amount" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
                   </label>
+                  {Number(withdrawAmount) > 0 && Number.isFinite(Number(withdrawAmount)) && (
+                    <div className="md:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                      <div className="font-bold">Withdrawal admin charge (5%)</div>
+                      <div className="mt-1 flex justify-between gap-3"><span>Requested amount</span><strong>{formatUsdPrecise(Number(withdrawAmount))}</strong></div>
+                      <div className="mt-1 flex justify-between gap-3"><span>Admin charge (5%)</span><strong>−{formatUsdPrecise(Number(withdrawAmount) * 0.05)}</strong></div>
+                      <div className="mt-2 flex justify-between gap-3 border-t border-amber-200 pt-2 text-sm"><strong>Estimated amount you receive</strong><strong>{formatUsdPrecise(Number(withdrawAmount) * 0.95)}</strong></div>
+                      <p className="mt-2">The 5% admin charge is deducted from the requested amount. You will receive the net amount shown above if your request is approved.</p>
+                    </div>
+                  )}
                   <label className="text-xs font-semibold text-slate-600">
                     Payout Method
                     <select value={withdrawMethod} onChange={(e) => setWithdrawMethod(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
@@ -1483,8 +1492,8 @@ export function UserDashboard({ initialSection = 'dashboard', onLogout, onGoHome
                 <div className="border-b border-slate-200 px-5 py-4"><h2 className="font-display text-base font-bold text-[#0B172A]">My Withdrawal Requests</h2></div>
                 {data.withdrawalRequests.length === 0 ? <p className="p-6 text-sm text-slate-500">No withdrawal requests yet.</p> : (
                   <table className="w-full min-w-[760px] text-left text-xs">
-                    <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3">Method / Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Admin Note</th></tr></thead>
-                    <tbody className="divide-y divide-slate-100">{data.withdrawalRequests.map((w) => <tr key={w.id}><td className="px-4 py-3">{formatDateTime(w.createdAt)}</td><td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td><td className="px-4 py-3"><div>{w.payoutMethod}</div><div className="mt-1 break-all text-slate-500">{w.payoutAddress}</div></td><td className="px-4 py-3 font-semibold">{w.status === 'approved' ? 'Approved' : w.status === 'rejected' ? 'Rejected' : 'Pending'}</td><td className="px-4 py-3">{w.adminNote || '—'}</td></tr>)}</tbody>
+                    <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3 text-right">Requested</th><th className="px-4 py-3 text-right">Admin charge (5%)</th><th className="px-4 py-3 text-right">Net payout</th><th className="px-4 py-3">Method / Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Admin Note</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">{data.withdrawalRequests.map((w) => <tr key={w.id}><td className="px-4 py-3">{formatDateTime(w.createdAt)}</td><td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td><td className="px-4 py-3 text-right font-mono text-amber-700">{formatUsdPrecise(w.adminCharge ?? w.amount * 0.05)}</td><td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700">{formatUsdPrecise(w.netAmount ?? w.amount * 0.95)}</td><td className="px-4 py-3"><div>{w.payoutMethod}</div><div className="mt-1 break-all text-slate-500">{w.payoutAddress}</div></td><td className="px-4 py-3 font-semibold">{w.status === 'approved' ? 'Approved' : w.status === 'rejected' ? 'Rejected' : 'Pending'}</td><td className="px-4 py-3">{w.adminNote || '—'}</td></tr>)}</tbody>
                   </table>
                 )}
               </div>
