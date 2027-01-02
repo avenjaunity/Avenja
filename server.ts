@@ -36,6 +36,21 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  // Turnstile is configured for the canonical Vercel hostname. Keep the
+  // Render service as the API origin, but send browser page visits to the
+  // canonical frontend so the widget is always rendered on an allowed host.
+  app.use((req, res, next) => {
+    const hostname = (req.hostname || '').toLowerCase();
+    if (
+      hostname === 'avenja.onrender.com' &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !req.path.startsWith('/api/')
+    ) {
+      return res.redirect(308, `https://avenja.vercel.app${req.originalUrl}`);
+    }
+    next();
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
