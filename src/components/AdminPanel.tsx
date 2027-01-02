@@ -1282,8 +1282,8 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
                       <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(w.createdAt)}</td>
                       <td className="px-4 py-3 font-mono font-semibold">{w.memberCode}</td>
                       <td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td>
-                      <td className="px-4 py-3 text-right font-mono text-amber-700">{formatUsdPrecise(w.adminCharge ?? w.amount * 0.05)}</td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700">{formatUsdPrecise(w.netAmount ?? w.amount * 0.95)}</td>
+                      <td className="px-4 py-3 text-right font-mono text-amber-700">{formatUsdPrecise(w.adminCharge ?? 0)}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700">{formatUsdPrecise(w.netAmount ?? w.amount)}</td>
                       <td className="px-4 py-3 text-right font-mono">{w.availableBalanceAtRequest != null ? formatUsdPrecise(w.availableBalanceAtRequest) : '—'}</td>
                       <td className="px-4 py-3">{w.payoutMethod}</td>
                       <td className="px-4 py-3 max-w-[240px] break-all"><div>{w.payoutAddress}</div>{w.walletQrImageDataUrl && <a href={w.walletQrImageDataUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-blue-700 underline">View wallet QR screenshot</a>}</td>
