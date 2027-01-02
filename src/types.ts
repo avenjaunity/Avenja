@@ -197,6 +197,9 @@ export interface WithdrawalRecord {
   userId: string;
   memberCode: string;
   amount: number;
+  adminCharge?: number;
+  netAmount?: number;
+  adminChargePercent?: number;
   availableBalanceAtRequest?: number;
   payoutMethod: string;
   payoutAddress: string;
