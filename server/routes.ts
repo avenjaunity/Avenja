@@ -882,8 +882,11 @@ export function createApiRouter() {
           if (!user) throw new Error('Member account not found.');
           if (!user.authenticatorSecretEncrypted) throw new Error('This member has no linked authenticator to reset.');
           delete user.authenticatorSecretEncrypted;
-          pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'MEMBER_AUTHENTICATOR_RESET', 'MemberSecurity', user.memberCode, 'Authenticator reset by Super Admin; member must enroll again at next sign-in.');
-          return { account: user.memberCode, type: 'member' };
+          const changedAt = new Date();
+          user.withdrawalBlockedUntil = new Date(changedAt.getTime() + 24 * 60 * 60 * 1000).toISOString();
+          pushNotification(draft, user.id, 'withdrawal_rejected', 'Withdrawal temporarily locked for security', 'Your authenticator was reset by an administrator. Withdrawals are blocked for 24 hours from this security change. Other account features remain available.');
+          pushAudit(draft, 'super_admin', req.session!.sub, req.session!.email, 'MEMBER_AUTHENTICATOR_RESET', 'MemberSecurity', user.memberCode, `Authenticator reset by Super Admin; withdrawal locked until ${user.withdrawalBlockedUntil}.`);
+          return { account: user.memberCode, type: 'member', withdrawalBlockedUntil: user.withdrawalBlockedUntil };
         }
         const normalizedIdentifier = identifier.toLowerCase();
         const admin = draft.admins.find((entry) => entry.id.toLowerCase() === normalizedIdentifier || entry.email.toLowerCase() === normalizedIdentifier);
@@ -913,10 +916,12 @@ export function createApiRouter() {
   router.get('/auth/security/status', requireAuth, (req, res) => {
     const db = readDb();
     const session = req.session!;
+    const member = session.role === 'member' ? db.users.find((u) => u.id === session.sub) : undefined;
     const enabled = session.role === 'member'
-      ? Boolean(db.users.find((u) => u.id === session.sub)?.authenticatorSecretEncrypted)
+      ? Boolean(member?.authenticatorSecretEncrypted)
       : Boolean(db.authenticatorFactors.find((factor) => factor.accountId === session.sub && factor.role === session.role));
-    res.json({ enabled, role: session.role, accountId: session.sub, method: 'totp' });
+    const withdrawalBlockedUntil = member?.withdrawalBlockedUntil && new Date(member.withdrawalBlockedUntil).getTime() > Date.now() ? member.withdrawalBlockedUntil : null;
+    res.json({ enabled, role: session.role, accountId: session.sub, method: 'totp', withdrawalBlockedUntil });
   });
 
   router.post('/auth/security/setup', requireAuth, async (req, res) => {
@@ -972,6 +977,9 @@ export function createApiRouter() {
           if (!user) throw new Error('Account not found.');
           if (user.authenticatorSecretEncrypted) throw new Error('Authenticator is already linked. Existing security settings were preserved.');
           user.authenticatorSecretEncrypted = encryptAuthenticatorSecret(challenge.totpSecret!);
+          const changedAt = new Date();
+          user.withdrawalBlockedUntil = new Date(changedAt.getTime() + 24 * 60 * 60 * 1000).toISOString();
+          pushNotification(draft, user.id, 'withdrawal_rejected', '24-hour withdrawal security lock', 'Your Google Authenticator was changed or newly linked. For your protection, withdrawals are blocked for 24 hours from this change. You can continue using other account features.');
         } else {
           const existing = draft.authenticatorFactors.find((factor) => factor.accountId === session.sub && factor.role === session.role);
           if (existing) throw new Error('Authenticator is already linked. Existing security settings were preserved.');
@@ -982,7 +990,7 @@ export function createApiRouter() {
         }
       });
       authenticatorAttempts.delete(attemptKey);
-      res.json({ ok: true, enabled: true, message: 'Authenticator linked successfully.' });
+      res.json({ ok: true, enabled: true, message: session.role === 'member' ? 'Authenticator linked. Withdrawals are locked for 24 hours for security.' : 'Authenticator linked successfully.', withdrawalBlockedUntil: session.role === 'member' ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null });
     } catch (err) {
       res.status(409).json({ error: err instanceof Error ? err.message : 'Unable to save authenticator.' });
     }
@@ -1010,9 +1018,12 @@ export function createApiRouter() {
           const current = draft.users.find((entry) => entry.id === session.sub);
           if (!current?.authenticatorSecretEncrypted) throw new Error('Authenticator state changed. Refresh and try again.');
           delete current.authenticatorSecretEncrypted;
-          pushAudit(draft, 'member', current.id, current.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', current.id, 'Member disabled authenticator after code verification.');
+          const changedAt = new Date();
+          current.withdrawalBlockedUntil = new Date(changedAt.getTime() + 24 * 60 * 60 * 1000).toISOString();
+          pushNotification(draft, current.id, 'withdrawal_rejected', '24-hour withdrawal security lock', 'Your Google Authenticator was disabled. Withdrawals are blocked for 24 hours from this security change. Link and verify your new authenticator to use withdrawal after the security hold expires.');
+          pushAudit(draft, 'member', current.id, current.memberCode, 'AUTHENTICATOR_DISABLED', 'Security', current.id, `Member disabled authenticator; withdrawal locked until ${current.withdrawalBlockedUntil}.`);
         });
-        res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Enable it again before your next withdrawal.' });
+        res.json({ ok: true, enabled: false, message: 'Authenticator disabled. Withdrawals are now locked for 24 hours for security.', withdrawalBlockedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
         return;
       }
 
@@ -1425,6 +1436,10 @@ export function createApiRouter() {
         const user = draft.users.find((u) => u.id === req.session!.sub);
         if (!user || user.status !== 'active') throw new Error('Only active member accounts can request withdrawals.');
         if (!user.authenticatorSecretEncrypted) throw new Error('Enable an authenticator in Security Center before requesting a withdrawal.');
+        if (user.withdrawalBlockedUntil && new Date(user.withdrawalBlockedUntil).getTime() > Date.now()) {
+          const unlockAt = new Date(user.withdrawalBlockedUntil).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+          throw new Error(`Withdrawal is temporarily locked for security after an authenticator change. Try again after ${unlockAt} IST.`);
+        }
         const payoutAddress = sanitizeString(user.walletAddress, 240);
         if (!user.walletQrImageDataUrl) throw new Error('Upload and save your wallet QR screenshot before submitting a withdrawal request.');
         if (!payoutAddress) throw new Error('Save your withdrawal wallet address before submitting a request.');
