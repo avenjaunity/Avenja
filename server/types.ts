@@ -24,6 +24,7 @@ export interface UserEntity {
   walletQrImageDataUrl?: string;
   termsAcceptedAt?: string;
   authenticatorSecretEncrypted?: string;
+  withdrawalBlockedUntil?: string;
   passwordHash: string;
   passwordSalt: string;
   sponsorUserId: string | null;
