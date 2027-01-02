@@ -1276,12 +1276,14 @@ export function AdminPanel({ admin, onLogout, onGoHome, onUseMemberMode }: Admin
               </div>
               {data.withdrawalRequests.length === 0 ? <p className="p-6 text-sm text-slate-500">No withdrawal requests submitted.</p> : (
                 <table className="w-full min-w-[980px] text-left text-xs">
-                  <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Member</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3 text-right">Balance at Request</th><th className="px-4 py-3">Payout Method</th><th className="px-4 py-3">Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Member Note</th><th className="px-4 py-3">Action</th></tr></thead>
+                  <thead><tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Member</th><th className="px-4 py-3 text-right">Requested</th><th className="px-4 py-3 text-right">Admin charge (5%)</th><th className="px-4 py-3 text-right">Net payout</th><th className="px-4 py-3 text-right">Balance at Request</th><th className="px-4 py-3">Payout Method</th><th className="px-4 py-3">Destination</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Member Note</th><th className="px-4 py-3">Action</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">{data.withdrawalRequests.map((w) => (
                     <tr key={w.id}>
                       <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(w.createdAt)}</td>
                       <td className="px-4 py-3 font-mono font-semibold">{w.memberCode}</td>
                       <td className="px-4 py-3 text-right font-mono font-semibold">{formatUsdPrecise(w.amount)}</td>
+                      <td className="px-4 py-3 text-right font-mono text-amber-700">{formatUsdPrecise(w.adminCharge ?? w.amount * 0.05)}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700">{formatUsdPrecise(w.netAmount ?? w.amount * 0.95)}</td>
                       <td className="px-4 py-3 text-right font-mono">{w.availableBalanceAtRequest != null ? formatUsdPrecise(w.availableBalanceAtRequest) : '—'}</td>
                       <td className="px-4 py-3">{w.payoutMethod}</td>
                       <td className="px-4 py-3 max-w-[240px] break-all"><div>{w.payoutAddress}</div>{w.walletQrImageDataUrl && <a href={w.walletQrImageDataUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-blue-700 underline">View wallet QR screenshot</a>}</td>
