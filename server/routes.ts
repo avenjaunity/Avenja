@@ -355,10 +355,20 @@ async function verifyTurnstileToken(token: unknown, _remoteIp?: string): Promise
       console.error('[TURNSTILE] Cloudflare rejected verification:', result['error-codes'] ?? ['unknown-error'], 'hostname:', result.hostname ?? 'unavailable');
       return false;
     }
-    if (result.hostname && result.hostname !== 'avenja.vercel.app') {
-      console.error('[TURNSTILE] Unexpected verification hostname:', result.hostname);
+    // Cloudflare already binds a successful token to the hostname allowed by
+    // the Turnstile widget configuration. Keep an optional server-side allowlist
+    // for deployments that need one, rather than hard-coding a single frontend
+    // host (the same API is served from Vercel and Render).
+    const allowedHostnames = (process.env.TURNSTILE_ALLOWED_HOSTNAMES || '')
+      .split(',')
+      .map((hostname) => hostname.trim().toLowerCase())
+      .filter(Boolean);
+    const verifiedHostname = (result.hostname || '').trim().toLowerCase();
+    if (allowedHostnames.length > 0 && (!verifiedHostname || !allowedHostnames.includes(verifiedHostname))) {
+      console.error('[TURNSTILE] Unexpected verification hostname:', verifiedHostname || 'unavailable');
       return false;
     }
+    console.info('[TURNSTILE] Verification succeeded for hostname:', verifiedHostname || 'unavailable');
     return true;
   } catch (error) {
     console.error('[TURNSTILE] Siteverify request failed:', error instanceof Error ? error.message : 'unknown error');
