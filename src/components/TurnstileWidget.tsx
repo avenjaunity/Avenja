@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-const SITE_KEY = '0x4AAAAAAHMT3yZddAql6s07';
+const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() || '0x4AAAAAAHMT3yZddAql6s07';
 
 declare global {
   interface Window {
@@ -13,6 +13,7 @@ declare global {
         'error-callback'?: () => void;
       }) => string;
       remove: (widgetId: string) => void;
+      reset: (widgetId: string) => void;
     };
   }
 }
@@ -25,6 +26,7 @@ export function TurnstileWidget({ onVerify }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const callbackRef = useRef(onVerify);
   const [loadError, setLoadError] = useState('');
+  const [widgetId, setWidgetId] = useState<string | null>(null);
   callbackRef.current = onVerify;
 
   useEffect(() => {
@@ -45,9 +47,10 @@ export function TurnstileWidget({ onVerify }: TurnstileWidgetProps) {
           'expired-callback': () => callbackRef.current(''),
           'error-callback': () => {
             callbackRef.current('');
-            setLoadError('Cloudflare verification could not complete. Please refresh and try again.');
+            setLoadError('Cloudflare verification could not complete. Check that this domain is allowed in Cloudflare Turnstile, then retry.');
           },
         });
+        setWidgetId(widgetId);
       } catch {
         setLoadError('Cloudflare verification could not load. Please check the Turnstile site configuration.');
       }
@@ -94,7 +97,12 @@ export function TurnstileWidget({ onVerify }: TurnstileWidgetProps) {
   return (
     <div className="min-h-[65px]" aria-label="Human verification">
       <div ref={containerRef} className="flex min-h-[65px] items-center" />
-      {loadError && <p role="alert" className="mt-1 text-xs font-medium text-red-700">{loadError}</p>}
+      {loadError && (
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+          <p role="alert" className="text-xs font-medium text-red-700">{loadError}</p>
+          {widgetId && <button type="button" onClick={() => { if (window.turnstile && widgetId) window.turnstile.reset(widgetId); setLoadError(''); callbackRef.current(''); }} className="text-xs font-semibold text-emerald-700 underline">Try again</button>}
+        </div>
+      )}
     </div>
   );
 }
