@@ -2246,8 +2246,8 @@ export function createApiRouter() {
         const wallet = ensureWallet(draft, request.userId, request.memberCode);
         wallet.totalDebited = roundMoney(wallet.totalDebited + request.amount);
         wallet.updatedAt = now;
-        pushNotification(draft, request.userId, 'withdrawal_approved', 'Withdrawal approved — admin charge applied', `Your gross withdrawal request of ${request.amount.toFixed(2)} USD was approved. 5% admin charge: ${roundMoney(request.adminCharge ?? request.amount * 0.05).toFixed(2)} USD. Net payout: ${roundMoney(request.netAmount ?? request.amount * 0.95).toFixed(2)} USD. Please check the payout destination you supplied.`, request.id);
-        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'APPROVE_WITHDRAWAL', 'Withdrawal', request.id, `Approved gross withdrawal ${request.amount.toFixed(2)} USD for ${request.memberCode}; 5% admin charge ${roundMoney(request.adminCharge ?? request.amount * 0.05).toFixed(2)} USD; net payout ${roundMoney(request.netAmount ?? request.amount * 0.95).toFixed(2)} USD. Admin note: ${adminNote || 'None'}`);
+        pushNotification(draft, request.userId, 'withdrawal_approved', 'Withdrawal approved — admin charge applied', `Your gross withdrawal request of ${request.amount.toFixed(2)} USD was approved. 5% admin charge: ${roundMoney(request.adminCharge ?? 0).toFixed(2)} USD. Net payout: ${roundMoney(request.netAmount ?? request.amount).toFixed(2)} USD. Please check the payout destination you supplied.`, request.id);
+        pushAudit(draft, req.session!.role, req.session!.sub, req.session!.email, 'APPROVE_WITHDRAWAL', 'Withdrawal', request.id, `Approved gross withdrawal ${request.amount.toFixed(2)} USD for ${request.memberCode}; 5% admin charge ${roundMoney(request.adminCharge ?? 0).toFixed(2)} USD; net payout ${roundMoney(request.netAmount ?? request.amount).toFixed(2)} USD. Admin note: ${adminNote || 'None'}`);
       });
       res.json({ ok: true });
     } catch (err) {
